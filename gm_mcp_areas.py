@@ -190,8 +190,23 @@ def register(core):
                         "upper_quartile_gbp_per_m2": r["q3"], "sales": r["n"]}
                        for r in sorted(rows, key=lambda r: r["med"])]
         first = rows[0]["oc"] if rows else d["outcodes"][0]
-        out = dict(place=d["place"], place_kind=d["kind"], postcode_districts=d["districts_n"],
-                   property_types=types, most_sold_type=PT_LABEL[most["pt"]],
+        out = dict(place=d["place"], place_kind=d["kind"], postcode_districts=d["districts_n"])
+        h = d.get("official_hpi")
+        if h:
+            # GM-130: the figure people quote for "prices in London" leads, named
+            # for what it is, so it is never read as the same measure as ours
+            out["official_house_price_index"] = {
+                "what": ("The UK House Price Index (HM Land Registry and ONS, a National Statistic): the "
+                         "mix-adjusted average price (a geometric mean) of all residential sales at "
+                         "market value in " + h["area"] + ". The headline figure people quote for "
+                         "prices in a region or council. Published monthly, about two months behind; "
+                         "the latest months are provisional and are revised as more sales are "
+                         "registered. A different measure from the price per square metre below."),
+                **{k: h[k] for k in ("area", "month", "average_price_gbp", "change_1m_pct", "change_12m_pct",
+                                     "a_year_earlier", "by_type", "first_time_buyer_average_price_gbp",
+                                     "sales", "england_and_wales", "last_13_months", "source")
+                   if h.get(k) is not None}}
+        out.update(property_types=types, most_sold_type=PT_LABEL[most["pt"]],
                    by_district={"property_type": PT_LABEL[most["pt"]], "year": d["year"],
                                 "shown": len(by_district), "of": most["districts"],
                                 "cheapest_first": by_district},
@@ -201,7 +216,7 @@ def register(core):
                            "medians weighted by their sales, not a median over every sale in the place. "
                            "change_on_year_pct sets the same districts against the year before. " + METHOD),
                    url=core._trends_url(first, most["pt"]),
-                   sources=[core.SRC_HMLR, core.SRC_EPC, *core.SRC_NSPL])
+                   sources=[core.SRC_HMLR, core.SRC_EPC, *core.SRC_NSPL] + ([h["attribution"]] if h else []))
         steps = [{"tool": "area_overview", "arguments": {"outcode": first},
                   "when": "for one district: quartiles, the year in progress and the market now"},
                  {"tool": "compare_areas",
@@ -235,8 +250,10 @@ def register(core):
         with England and Wales alongside; homes getting an energy certificate for a sale
         (the earliest public sign of supply) against a year earlier; and the share of
         sales arranged without open marketing. Given a region, council or town instead,
-        it answers for the whole place: per property type the typical price per square
-        metre across its districts, sales, cheapest and dearest district and the change
+        it answers for the whole place: for a region or council first the official UK
+        House Price Index (the average price people quote, its change on a month and a
+        year, by property type, the last 13 months), then per property type the typical
+        price per square metre across its districts, sales, cheapest and dearest district and the change
         on a year, with its districts side by side. Use compare_areas to set districts
         against each other and price_trends for what tenure, energy rating or size are
         worth within one."""
