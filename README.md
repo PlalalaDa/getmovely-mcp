@@ -23,6 +23,7 @@ read the full report on one address. Free, read-only, no account, no API key.
 | VS Code | Copy `.vscode/mcp.json` from this repo into your workspace |
 | Gemini CLI | `gemini extensions install https://github.com/PlalalaDa/getmovely-mcp` |
 | OpenClaw | `openclaw mcp add getmovely --url https://getmovely.co.uk/mcp --transport streamable-http` |
+| ChatGPT custom GPT (Actions), any HTTP client | Import `https://getmovely.co.uk/mcp/openapi.json`, no authentication: the same tools as `POST https://getmovely.co.uk/mcp/api/<tool>` with the arguments as a JSON body |
 
 ## What you can ask
 

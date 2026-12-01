@@ -28,7 +28,11 @@ home, the 60-row page) stay the single enforcement point. Without that backend
   X-GM-Probe, which keeps it out of the usage numbers; a caller that sends it
   only removes itself from those numbers, and gains no other treatment.
 * The call log keeps two kinds of line: a tool call (tool, ok, ms, caller code,
-  user agent, protocol, probe, country) and, with `ev: rpc`, every JSON-RPC
+  user agent, protocol, probe, country, and what the call asked for: address
+  key, area, filters, tags, page, rows returned; free text only where the
+  website keeps the same text in its own search statistics, never the text of
+  a letter, nothing that looks like an email address or a phone number; see
+  _call_args) and, with `ev: rpc`, every JSON-RPC
   request (method, caller code, client name on the handshake). The caller code
   is an HMAC of the IP under a random key that is replaced every day, so codes
   cannot be matched to an address afterwards, by anyone, us included. Lines
@@ -64,6 +68,7 @@ import functools
 import hashlib
 import hmac
 import html
+import inspect
 import json
 import logging
 import os
@@ -72,7 +77,7 @@ import secrets
 import sys
 import time
 from contextlib import asynccontextmanager
-from datetime import date, timedelta
+from datetime import date, datetime, time as dtime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 from typing import Annotated, Any, Literal
 from urllib.parse import quote_plus
@@ -99,7 +104,7 @@ BACKEND = os.environ.get("GM_MCP_BACKEND", "http://localhost:8091").rstrip("/")
 PUBLIC = "https://getmovely.co.uk"
 MCP_URL = f"{PUBLIC}/mcp"
 PORT = int(os.environ.get("GM_MCP_PORT", "8096"))
-VERSION = "0.6.3"
+VERSION = "0.6.5"
 CALL_LOG = os.environ.get("GM_MCP_CALL_LOG", os.path.join(HERE, "mcp_calls.log"))
 # Our own clients (the test suite, the maintainer's own assistant, the perf
 # sampler) mark themselves with an X-GM-Probe header. The value is forwarded to
@@ -115,6 +120,38 @@ _PROBE_RE = re.compile(r"^[A-Za-z0-9_.-]{1,40}$")
 # only per hour). Flask's own per-IP, per-route hourly limits still apply.
 DAILY_BUDGET = int(os.environ.get("GM_MCP_DAILY_BUDGET", "1500"))
 MINUTE_BUDGET = int(os.environ.get("GM_MCP_MINUTE_BUDGET", "90"))
+# Per-client budgets, across every address a client arrives from (GM-148).
+# The per-caller budgets above key on the address, and a client hosted on an
+# assistant platform leaves through a pool of them: on 2026-11-29 one client
+# (`ukdi-research/1.0`) made 2,180 tool calls from 14 addresses, 12 of them in
+# one hosted-agent egress /24 that other people's assistants share, so neither
+# the address nor its network can carry the limit. What the 14 had in common
+# was the name the client gives itself in its User-Agent, so that is the key:
+# a cap for a client that names itself, not a defence against one that lies.
+# Sized on the call log of 2026-11-09 to 11-30, in backend requests like the
+# budgets above: the heaviest day of any other self-named client was 698 at a
+# peak of 79 a minute (one address, 11-18); after it, 25 a day. Names that many
+# unrelated people share (HTTP libraries, the assistants themselves) are never
+# counted together: see SHARED_CLIENTS.
+CLIENT_DAILY_BUDGET = int(os.environ.get("GM_MCP_CLIENT_DAILY_BUDGET", "750"))
+CLIENT_MINUTE_BUDGET = int(os.environ.get("GM_MCP_CLIENT_MINUTE_BUDGET", "90"))
+CONTACT = "hello@getmovely.co.uk"
+# A User-Agent product name here says which software is asking, not who: one
+# name, many unrelated people. Exact names, then prefixes. Extend with
+# GM_MCP_SHARED_CLIENTS (comma-separated names) without a release.
+SHARED_CLIENTS = frozenset({
+    "mcp", "node", "undici", "curl", "wget", "axios", "got", "bun", "deno", "okhttp", "reqwest",
+    "aiohttp", "httpx", "ruby", "java", "dart", "php", "guzzlehttp", "postman", "postmanruntime",
+    "insomnia", "electron", "libcurl", "rmcp", "fastmcp", "langchain", "langgraph", "llamaindex",
+    "n8n", "zapier", "make", "dify", "librechat", "open-webui", "lobehub", "lobechat", "cline",
+    "roo-code", "continue", "windsurf", "zed", "goose", "raycast", "perplexity", "perplexity-user",
+    "poe", "le-chat", "grok", "manus", "amazon-q", "kiro", "warp", "jetbrains", "junie",
+} | {x.strip().lower() for x in os.environ.get("GM_MCP_SHARED_CLIENTS", "").split(",") if x.strip()})
+SHARED_CLIENT_PREFIXES = ("mozilla", "python-", "go-http-client", "node-", "java-", "apache-", "dotnet",
+                          ".net", "claude", "anthropic", "openai", "chatgpt", "codex", "gemini", "google",
+                          "mistral", "copilot", "github", "vscode", "visual-studio", "cursor", "microsoft",
+                          "azure", "aws", "bedrock", "modelcontextprotocol", "mcp-remote", "mcp-inspector",
+                          "mcp-proxy", "mcp-client", "mcp-sdk", "mcp-go", "mcp-python", "mcp-typescript")
 HTTP_TIMEOUT = 25.0
 
 # ---------------------------------------------------------------- attribution
@@ -202,7 +239,11 @@ ABOUT_HOME_FACTS = (
     "null when there is no such record (null does not mean rented). seen_advertised_for_sale is "
     "true when GetMovely has seen a current public advert for the home, and false when it has not "
     "seen one (adverts are re-read regularly, so a brand-new listing can be missing). Both come "
-    "from public sources: the Energy Performance Certificate register and public adverts.")
+    "from public sources: the Energy Performance Certificate register and public adverts. "
+    "certificate_record, on a single-home answer, is what the home's own certificate recorded about "
+    "who lives there (owner-occupied, rented privately, rented from a social landlord) with the "
+    "certificate's month, and whether the home has sold since; quote it with its date, as what the "
+    "certificate recorded, never as a present fact. It is absent from older answers.")
 PORTAL_NOTE = ("GetMovely is independent and is not affiliated with, endorsed by or partnered with "
                "Rightmove, Zoopla or OnTheMarket. The advert link is given so the full listing can be "
                "read at its source.")
@@ -226,6 +267,21 @@ def _home_facts(r: dict) -> dict:
     return {"owner_occupied": True if tier in (2, 3) else None,
             "seen_advertised_for_sale": bool(tier == 2 or advert),
             "response_likelihood": label}
+
+
+def _certificate_record(r: dict) -> dict | None:
+    """What the home's own energy certificate recorded about who lives there,
+    in the words its card on the website uses (Flask's `occupancy_record`,
+    2026-11-30: the maintainer, "show what our records say"). None when the backend
+    sent none. The website's chip wording stays on the website."""
+    o = r.get("occupancy_record")
+    if not isinstance(o, dict) or not o.get("text"):
+        return None
+    out = {"says": o["text"], "status": o.get("status"), "tenure_on_certificate": o.get("tenure"),
+           "certificate_month": o.get("certificate"), "sold_since_certificate": bool(o.get("sold_since"))}
+    if o.get("note"):
+        out["note"] = o["note"]
+    return out
 
 
 def _state(row: dict) -> str:
@@ -434,6 +490,9 @@ def _address_row(r: dict, full: bool = False) -> dict:
     if full:
         advert = _advert(r)
         out["response_likelihood_means"] = LIKELIHOOD_MEANS.get(out["response_likelihood"])
+        rec = _certificate_record(r)
+        if rec:
+            out["certificate_record"] = rec
         if advert:
             out["advert"] = advert
             out["portal_note"] = PORTAL_NOTE
@@ -454,18 +513,38 @@ class Budget:
         """Count one call for `key`; a message when it is over budget. `now` is
         injectable so the tests do not depend on where in the minute they run."""
         now = time.time() if now is None else now
+        return self.over(key, now) or self.add(key, now)
+
+    def limits(self) -> tuple[int, int]:
+        return DAILY_BUDGET, MINUTE_BUDGET
+
+    def say(self, key: str, which: str, limit: int, now: float) -> str:
+        if which == "day":
+            return f"daily budget of {limit} calls reached; try again tomorrow"
+        return f"more than {limit} calls in a minute; slow down"
+
+    def _counts(self, key: str, now: float) -> tuple[str, int, int, int]:
         today = date.fromtimestamp(now).isoformat()
         d_day, n_day = self.day.get(key, (today, 0))
-        if d_day != today:
-            n_day = 0
-        if n_day >= DAILY_BUDGET:
-            return f"daily budget of {DAILY_BUDGET} calls reached; try again tomorrow"
         m = int(now // 60)
         m_min, n_min = self.minute.get(key, (m, 0))
-        if m_min != m:
-            n_min = 0
-        if n_min >= MINUTE_BUDGET:
-            return f"more than {MINUTE_BUDGET} calls in a minute; slow down"
+        return today, (n_day if d_day == today else 0), m, (n_min if m_min == m else 0)
+
+    def over(self, key: str, now: float | None = None) -> str | None:
+        """The refusal for `key` if one more call would be over budget; counts
+        nothing, so a call refused by one budget is not charged to another."""
+        now = time.time() if now is None else now
+        daily, minute = self.limits()
+        _, n_day, _, n_min = self._counts(key, now)
+        if n_day >= daily:
+            return self.say(key, "day", daily, now)
+        if n_min >= minute:
+            return self.say(key, "minute", minute, now)
+        return None
+
+    def add(self, key: str, now: float | None = None) -> None:
+        now = time.time() if now is None else now
+        today, n_day, m, n_min = self._counts(key, now)
         self.day[key] = (today, n_day + 1)
         self.minute[key] = (m, n_min + 1)
         if len(self.minute) > 50_000:      # keep the dicts bounded
@@ -475,7 +554,44 @@ class Budget:
         return None
 
 
+def _day_reset_utc(now: float) -> str:
+    """When the budget day ends (midnight on this machine's clock), in UTC."""
+    nxt = datetime.combine(date.fromtimestamp(now) + timedelta(days=1), dtime.min).astimezone()
+    return nxt.astimezone(timezone.utc).strftime("%H:%M UTC")
+
+
+class ClientBudget(Budget):
+    """The same two counters keyed on the client's own name (_client_key), so
+    they add up across every address the client arrives from."""
+
+    def limits(self) -> tuple[int, int]:
+        return CLIENT_DAILY_BUDGET, CLIENT_MINUTE_BUDGET
+
+    def say(self, key: str, which: str, limit: int, now: float) -> str:
+        if which == "day":
+            lead = (f"the client '{key}' has reached the fair-use limit of {limit} requests a day, counted "
+                    f"across all of its connections; the count resets at {_day_reset_utc(now)}")
+        else:
+            lead = (f"the client '{key}' is making more than {limit} requests a minute across all of its "
+                    f"connections; please slow down and try again in a minute")
+        return f"{lead}. For bulk or research access please write to {CONTACT}"
+
+
 BUDGET = Budget()
+CLIENT_BUDGET = ClientBudget()
+
+
+def _client_key(ua: str, probe: str = "") -> str:
+    """The name a client gives itself: the product token of its User-Agent,
+    lower case, without the version ('ukdi-research/1.0 (...)' -> 'ukdi-research').
+    Empty, meaning no per-client budget, for our own probe-marked clients, for
+    a request with no User-Agent, and for a name many unrelated people share."""
+    if probe:
+        return ""
+    name = re.split(r"[/\s(;,]", (ua or "").strip().lower(), maxsplit=1)[0][:60]
+    if not name or name in SHARED_CLIENTS or name.startswith(SHARED_CLIENT_PREFIXES):
+        return ""
+    return name
 
 
 def _caller_ip(ctx: Context | None) -> str:
@@ -595,24 +711,195 @@ def _write_log(rec: dict) -> None:
         log.warning("call log unwritable")
 
 
-def _log_call(tool: str, ctx: Context | None, ok: bool, ms: int, note: str = "", backend: int = 0) -> None:
+# What a call asked for, as the call log keeps it (0.6.4, GM-151 item 6). On
+# 2026-11-30 an outside user's agents made 392 calls in 17 minutes and the only
+# way to learn which 27 homes they had run reports on was to match timestamps
+# against the app's own log. The log now keeps the STRUCTURE of each call: the
+# address key, the area, the filters, the tags, the page. It is tied to the
+# day's caller code, never to a person, and the privacy page says so.
+# The rules, each asserted in test_mcp.py:
+#   * a parameter not named below is never stored as text, only its length, so
+#     a tool added later cannot start logging what people type by accident;
+#   * free text is stored (cut to ARG_TEXT_MAX) only where the website already
+#     keeps the same text as `q` in its own search statistics;
+#   * the text of a letter is never stored, in whole or in part;
+#   * a value that looks like an email address or a phone number is dropped and
+#     the line says `redacted: true`;
+#   * a value equal to the tool's default is left out, to keep lines short.
+ARG_BYTES_MAX = 600
+ARG_TEXT_MAX = 160
+ARG_AREA_MAX = 80
+ARG_LIST_MAX = 10
+_ARG_AKEYS = {"akey", "akeys"}
+_ARG_AREAS = {"area", "outcode", "outcodes", "district"}
+# Closed vocabularies and validated shapes (a Literal, a date, a slug, a
+# 'price:year' pair): stored when they look like one, otherwise length only.
+_ARG_TOKENS = {"property_type", "tenure", "sort", "factor", "match", "country", "buyer",
+               "response_likelihood", "no_recorded_sale", "closest", "sold_from", "sold_to",
+               "new_build", "slug", "signals", "epc_ratings", "sale_pairs", "sales"}
+# (tool, parameter) whose text the website already records as `q`: /api/addresses,
+# /api/tenure, /api/built (track() in the website's code) and /api/listings/search.
+_ARG_TEXT = {("search_addresses", "query"), ("tenure_check", "query"), ("house_age", "query"),
+             ("describe_homes_for_sale", "description")}
+_ARG_NEVER = {"letter_text"}
+_AKEY_RE = re.compile(r"^[a-f0-9]{8,64}$")
+_TOKEN_RE = re.compile(r"^[A-Za-z0-9_ :.-]{1,40}$")
+_EMAIL_RE = re.compile(r"[^\s@]+@[^\s@]+\.[A-Za-z]{2,}")
+_PHONE_RE = re.compile(r"(?<![\w])(?:\+|00)?\d[\d\s().-]{7,}\d(?!\w)")
+
+
+def _looks_personal(text: str) -> bool:
+    """An email address, or a run of nine or more digits written the way a phone
+    number is (spaces, brackets, dots and hyphens allowed between them)."""
+    if _EMAIL_RE.search(text):
+        return True
+    return any(sum(ch.isdigit() for ch in m.group(0)) >= 9 for m in _PHONE_RE.finditer(text))
+
+
+def _call_args(tool: str, given: dict, defaults: dict | None = None) -> dict:
+    """The structural arguments of one call, for the call log. Never raises:
+    the caller wraps it, and a line without `args` is still a line."""
+    out: dict = {}
+    redacted = False
+    defaults = defaults or {}
+
+    def text(v: str, cap: int):
+        nonlocal redacted
+        v = " ".join(v.split())
+        if _looks_personal(v):
+            redacted = True
+            return None
+        return v[:cap]
+
+    for name, v in given.items():
+        if name == "ctx" or v is None or (name in defaults and v == defaults[name]):
+            continue
+        if name in _ARG_NEVER:
+            out[name + "_len"] = len(v) if isinstance(v, str) else 0
+        elif name in _ARG_AKEYS:
+            keys = [k for k in ([v] if isinstance(v, str) else list(v)) if isinstance(k, str) and _AKEY_RE.match(k)]
+            if name == "akey":
+                if keys:
+                    out["akey"] = keys[0]
+            else:
+                out["akeys"] = keys[:ARG_LIST_MAX]
+                if len(keys) > ARG_LIST_MAX:
+                    out["akeys_n"] = len(keys)
+        elif name in _ARG_AREAS:
+            if isinstance(v, str):
+                t = text(v, ARG_AREA_MAX)
+                if t is not None:
+                    out[name] = t
+            elif isinstance(v, (list, tuple)):
+                items = [text(x, 40) for x in list(v)[:ARG_LIST_MAX] if isinstance(x, str)]
+                out[name] = [x for x in items if x is not None]
+        elif isinstance(v, bool) or isinstance(v, (int, float)):
+            out[name] = v
+        elif name in _ARG_TOKENS:
+            if isinstance(v, str):
+                if _TOKEN_RE.match(v):
+                    out[name] = v
+                else:
+                    out[name + "_len"] = len(v)
+            elif isinstance(v, (list, tuple)):
+                out[name] = [x for x in list(v)[:ARG_LIST_MAX] if isinstance(x, str) and _TOKEN_RE.match(x)]
+        elif isinstance(v, str):
+            if (tool, name) in _ARG_TEXT:
+                t = text(v, ARG_TEXT_MAX)
+                if t is not None:
+                    out[name] = t
+            else:
+                out[name + "_len"] = len(v)
+        elif isinstance(v, (list, tuple, dict)):
+            out[name + "_n"] = len(v)
+    if redacted:
+        out["redacted"] = True
+    # Hold the line to ARG_BYTES_MAX: the biggest values go first, and the line
+    # says that something was cut.
+    while out and len(json.dumps(out, ensure_ascii=False).encode("utf-8")) > ARG_BYTES_MAX:
+        big = max((k for k in out if k not in ("cut", "redacted")),
+                  key=lambda k: len(json.dumps(out[k], ensure_ascii=False)), default=None)
+        if big is None:
+            break
+        del out[big]
+        out["cut"] = True
+    return out
+
+
+def _call_result(out: Any) -> dict:
+    """How much a call returned, where the answer already says: `n` rows on this
+    page and the `total` the answer reports, so an empty answer is visible in
+    the log. An answer that asks which place was meant counts no rows."""
+    if not isinstance(out, dict):
+        return {}
+    res: dict = {}
+    if out.get("ambiguous"):
+        res["ambiguous"] = True
+    else:
+        for k in ("rows", "homes", "districts", "guides", "candidates"):
+            if isinstance(out.get(k), list):
+                res["n"] = len(out[k])
+                break
+    for k in ("total", "matched", "matches", "ranked"):
+        v = out.get(k)
+        if isinstance(v, int) and not isinstance(v, bool):
+            res["total"] = v
+            break
+    return res
+
+
+def _log_call(tool: str, ctx: Context | None, ok: bool, ms: int, note: str = "", backend: int = 0,
+              args: dict | None = None, result: dict | None = None, call_id: str = "") -> None:
     """One JSONL line per tool call. `probe` names our own client when the call
     is ours (the stats reader excludes those); `country` is Cloudflare's
     two-letter placement of the caller, the same coarse field the website keeps;
     `backend` is how many Flask requests the call made (the composite tools make
-    several). Arguments are never logged: they are addresses people typed."""
+    several). `args` is what the call asked for, by the rules above _call_args;
+    `n` and `total` are what it got; `id` is the code the website stores as
+    `call` on the statistics rows this call caused, so the two join exactly."""
     rec = {"ts": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "tool": tool, "ok": ok, "ms": ms,
            "caller": _ip_hash(_caller_ip(ctx)), "ua": _ua(ctx),
            "proto": getattr(ctx, "protocol_version", None) if ctx is not None else None,
            "probe": _probe(ctx) or None, "country": _country_value(_hdr(ctx, "cf-ipcountry")) or None,
            "backend": backend}
     if note:
-        rec["note"] = note[:200]
+        # A refusal can quote what was asked ("No sales ... for EH1"), so the
+        # rule for arguments holds for the note too.
+        rec["note"] = "redacted" if _safely(lambda: {"p": _looks_personal(note)}).get("p", True) else note[:200]
+    if call_id:
+        rec["id"] = call_id
+    extra = {}
+    if args:
+        extra["args"] = args
+    for k in ("n", "total", "ambiguous"):
+        if result and k in result:
+            extra[k] = result[k]
+    try:
+        json.dumps(extra, ensure_ascii=False)
+        rec.update(extra)
+    except (TypeError, ValueError):
+        pass                   # a line that cannot carry its arguments is still written
     _write_log(rec)
 
 
 class ToolFailure(ToolError):
-    """A message the model should read (becomes is_error=True with this text)."""
+    """A message the model should read (becomes is_error=True with this text).
+    `status` and `retry_after` are what the REST mirror (/mcp/api/{tool}) answers
+    with; an MCP client sees only the text, as before."""
+
+    def __init__(self, message: str, *, status: int = 400, retry_after: int | None = None) -> None:
+        super().__init__(message)
+        self.status = status
+        self.retry_after = retry_after
+
+
+def _retry_minute(now: float) -> int:
+    return max(1, 60 - int(now % 60))
+
+
+def _retry_day(now: float) -> int:
+    nxt = datetime.combine(date.fromtimestamp(now) + timedelta(days=1), dtime.min).timestamp()
+    return max(1, int(nxt - now))
 
 
 # One log line per TOOL call, however many backend requests it makes. The
@@ -623,29 +910,49 @@ class ToolFailure(ToolError):
 _CALL: contextvars.ContextVar[dict | None] = contextvars.ContextVar("gm_mcp_call", default=None)
 
 
+def _safely(fn, *a) -> dict:
+    """Logging must never fail the call it describes."""
+    try:
+        return fn(*a) or {}
+    except Exception:
+        log.warning("call log: %s failed", getattr(fn, "__name__", "summary"), exc_info=True)
+        return {}
+
+
 def logged(tool: str):
     """Decorator, placed under @mcp.tool: time the call, log it once with its
-    outcome. functools.wraps keeps the signature the SDK builds the schema from."""
+    outcome and what it asked for. functools.wraps keeps the signature the SDK
+    builds the schema from."""
     def deco(fn):
+        try:
+            params = inspect.signature(fn).parameters
+        except (TypeError, ValueError):
+            params = {}
+        names = [n for n in params]
+        defaults = {n: p.default for n, p in params.items() if p.default is not inspect.Parameter.empty}
+
         @functools.wraps(fn)
         async def wrapper(*args, **kwargs):
             ctx = kwargs.get("ctx")
-            scope = {"backend": 0, "note": ""}
+            scope = {"backend": 0, "note": "", "id": secrets.token_hex(4)}
             token = _CALL.set(scope)
             t0 = time.monotonic()
+            given = _safely(lambda: {**dict(zip(names, args)), **kwargs})
+            asked = _safely(_call_args, tool, given, defaults)
             try:
                 out = await fn(*args, **kwargs)
             except ToolFailure as e:
                 _log_call(tool, ctx, False, int((time.monotonic() - t0) * 1000),
-                          scope["note"] or f"refused: {str(e)[:80]}", scope["backend"])
+                          scope["note"] or f"refused: {str(e)[:80]}", scope["backend"], asked, None, scope["id"])
                 raise
             except Exception as e:
                 _log_call(tool, ctx, False, int((time.monotonic() - t0) * 1000),
-                          f"error {type(e).__name__}", scope["backend"])
+                          f"error {type(e).__name__}", scope["backend"], asked, None, scope["id"])
                 raise
             finally:
                 _CALL.reset(token)
-            _log_call(tool, ctx, True, int((time.monotonic() - t0) * 1000), "", scope["backend"])
+            _log_call(tool, ctx, True, int((time.monotonic() - t0) * 1000), "", scope["backend"],
+                      asked, _safely(_call_result, out), scope["id"])
             return out
         return wrapper
     return deco
@@ -703,6 +1010,11 @@ def _backend_headers(ctx: Context | None) -> dict:
         # So an assistant's tool calls carry the caller's country like a page
         # view does; without it MCP rows were the only country-less events.
         headers["CF-IPCountry"] = cc
+    scope = _CALL.get()
+    if scope is not None and scope.get("id"):
+        # The call's code in mcp_calls.log; Flask stores it as `call` on the
+        # statistics rows this request writes, so the two logs join exactly.
+        headers["X-GM-MCP-Call"] = scope["id"]
     return headers
 
 
@@ -712,10 +1024,23 @@ async def _get(path: str, params: dict, ctx: Context | None, *, soft: tuple[int,
     tool's log scope. A status listed in `soft` returns its JSON body instead
     of raising, for callers that read `ok` and the detail themselves."""
     scope = _CALL.get()
-    why = BUDGET.take(_caller_ip(ctx))
+    ip, now = _caller_ip(ctx), time.time()
+    why = BUDGET.over(ip, now)
     if why:
         _note("budget")
-        raise ToolFailure(f"GetMovely MCP: {why}.")
+        raise ToolFailure(f"GetMovely MCP: {why}.", status=429,
+                          retry_after=_retry_day(now) if why.startswith("daily") else _retry_minute(now))
+    client = _client_key(_ua(ctx), _probe(ctx))
+    if client:
+        why = CLIENT_BUDGET.over(client, now)
+        if why:
+            # A note of its own, so the stats reader counts these apart
+            # from the per-caller refusals.
+            _note("client-budget " + ("day" if "a day" in why else "minute"))
+            raise ToolFailure(f"GetMovely MCP: {why}.", status=429,
+                              retry_after=_retry_day(now) if "a day" in why else _retry_minute(now))
+        CLIENT_BUDGET.add(client, now)
+    BUDGET.add(ip, now)
     if scope is not None:
         scope["backend"] += 1
     try:
@@ -723,20 +1048,23 @@ async def _get(path: str, params: dict, ctx: Context | None, *, soft: tuple[int,
                               headers=_backend_headers(ctx))
     except httpx.HTTPError as e:
         _note(f"backend {type(e).__name__}")
-        raise ToolFailure("GetMovely is not answering right now; try again in a minute.") from e
+        raise ToolFailure("GetMovely is not answering right now; try again in a minute.",
+                          status=503, retry_after=60) from e
     if r.status_code == 429:
         _note("429")
-        raise ToolFailure("GetMovely rate limit for this caller reached on this tool; wait an hour.")
+        raise ToolFailure("GetMovely rate limit for this caller reached on this tool; wait an hour.",
+                          status=429, retry_after=3600)
     try:
         data = r.json()
     except ValueError:
         _note(f"non-json {r.status_code}")
-        raise ToolFailure(f"GetMovely returned an unexpected response ({r.status_code}).")
+        raise ToolFailure(f"GetMovely returned an unexpected response ({r.status_code}).", status=502)
     if r.status_code in soft:
         return data
     if r.status_code >= 400 or data.get("ok") is False:
         _note(str(data.get("error") or r.status_code))
-        raise ToolFailure(f"GetMovely: {data.get('error') or 'request failed'} ({r.status_code}).")
+        raise ToolFailure(f"GetMovely: {data.get('error') or 'request failed'} ({r.status_code}).",
+                          status=502 if r.status_code >= 500 else 400)
     return data
 
 
@@ -834,7 +1162,10 @@ What the server tells you about a home, and what it means:
   messaged directly.
 - `owner_occupied` is true when the home's latest Energy Performance Certificate records
   it as owner-occupied. It is public information from the national register. Null means
-  there is no such record, not that the home is rented.
+  there is no such record, not that the home is rented. get_address and address_report also
+  carry `certificate_record`: what the certificate recorded about who lives there
+  (owner-occupied, rented privately, rented from a social landlord), its month, and whether
+  the home has sold since. Quote it with its date, as what the certificate recorded.
 - `seen_advertised_for_sale` is true when GetMovely has seen a current public advert; the
   address report adds the asking price, time on the market, the agent and the link to the
   advert.
@@ -1053,7 +1384,9 @@ async def get_address(akey: AKey, ctx: Context = None) -> dict:
     search_addresses or any row another tool returned). For prices, energy, the street and
     the area use address_report (everything) or the single-topic tools. An `akey` comes
     only from another tool's answer; an unknown one fails with "address not found". A field that is null means no
-    public record, not "no": `owner_occupied` null is not the same as false."""
+    public record, not "no": `owner_occupied` null is not the same as false. `certificate_record`
+    says what the home's certificate recorded about who lives there (owner-occupied or rented)
+    and in which month, and whether the home has sold since."""
     data = await _get("/api/address", {"akey": akey}, ctx)
     r = data["row"]
     return _ok(**_address_row(r, full=True), about_these_fields=ABOUT_HOME_FACTS,
@@ -1080,6 +1413,7 @@ async def address_report(akey: AKey, ctx: Context = None) -> dict:
     data, card = got
     if isinstance(data, Exception):
         raise data
+    data.pop("occupancy_record", None)      # said once, under `home`, from the card row
     label = _report_label(data)
     data["address"] = _report_address(data)
     # The website draws a second "Before you offer" panel from the same payload;
@@ -1095,6 +1429,9 @@ async def address_report(akey: AKey, ctx: Context = None) -> dict:
         data["home"] = {"tenure_at_last_sale": row.get("tenure"), **facts,
                         "response_likelihood_means": LIKELIHOOD_MEANS.get(facts["response_likelihood"]),
                         "state": state}
+        rec = _certificate_record(row)
+        if rec:
+            data["home"]["certificate_record"] = rec
         data["contact_owner_url"] = _contact_url(akey, label, state)
         data["next_step"] = _next_step(akey, label, state, facts)
         data["about_these_fields"] = ABOUT_HOME_FACTS
@@ -1440,6 +1777,7 @@ and send. No account, no key.
 <tr><td><strong>ChatGPT</strong></td><td>Open <code>chatgpt.com/plugins</code>, press the plus button, choose "Add custom MCP server" and give the URL above. Whether the option appears depends on your plan and workspace settings.</td></tr>
 <tr><td><strong>Cursor, VS Code, Windsurf</strong></td><td>Add a remote MCP server of type <code>http</code> with the URL above.</td></tr>
 <tr><td><strong>OpenClaw</strong></td><td><code>openclaw mcp add getmovely --url {MCP_URL} --transport streamable-http</code></td></tr>
+<tr><td><strong>ChatGPT custom GPT (Actions) / any HTTP client</strong></td><td>Import <code>{OPENAPI_URL}</code>, no authentication. The same tools as plain HTTP: <code>POST {PUBLIC}/mcp/api/&lt;tool&gt;</code> with the tool's arguments as a JSON body.</td></tr>
 <tr><td><strong>Anything else</strong></td><td>Streamable HTTP at the URL above, no authentication. Registry name <code>uk.co.getmovely/getmovely</code>. Source code: <a href="https://github.com/PlalalaDa/getmovely-mcp">github.com/PlalalaDa/getmovely-mcp</a>. Listing and score: <a href="https://glama.ai/mcp/connectors/uk.co.getmovely/getmovely">Glama</a>.</td></tr>
 </table>
 
@@ -1485,7 +1823,7 @@ and send. No account, no key.
 <h2>Limits</h2>
 <ul>
 <li>England and Wales only. Sold prices arrive two weeks to two months after a sale.</li>
-<li>Fair use: about {MINUTE_BUDGET} requests a minute and {DAILY_BUDGET} a day per connection; address reports are 60 an hour, as on the website. A tool that compares several homes or districts uses one request for each.</li>
+<li>Fair use: about {MINUTE_BUDGET} requests a minute and {DAILY_BUDGET} a day per connection; address reports are 60 an hour, as on the website. A tool that compares several homes or districts uses one request for each. A client that names itself in its User-Agent is also counted as one client across all of its connections: {CLIENT_MINUTE_BUDGET} requests a minute and {CLIENT_DAILY_BUDGET} a day. For bulk or research access write to <a href="mailto:{CONTACT}">{CONTACT}</a>.</li>
 <li>Price checks and implied price ranges are arithmetic on public sale records, not valuations. Condition, lease length, floor level and plot are not in the data.</li>
 <li>The stamp duty figure is an estimate from the rates published on GOV.UK and gov.wales for a standard purchase, not tax advice.</li>
 <li>No tool sends anything or needs an account. A drafted letter is handed over as a link; you read it and send it on GetMovely yourself.</li>
@@ -1500,6 +1838,7 @@ and send. No account, no key.
 <li><strong>"That place covers ... postcode districts":</strong> a city, council or region works as the area, but a few things need a smaller place: a region larger than London, a floor-area filter on sold prices, or sorting homes that are not for sale by anything but the default order. Name a district such as BS7 or SW19; the message lists the ones in that place.</li>
 <li><strong>"No recorded sale"</strong> or no energy rating: the home has not sold since 1995, or has no Energy Performance Certificate. That is a gap in the public record, not a fault.</li>
 <li><strong>"more than {MINUTE_BUDGET} calls in a minute", "daily budget ... reached" or "rate limit ... reached":</strong> the fair-use limits above, counted per connection. Wait a minute (an hour for address reports, a day for the daily budget) and ask again.</li>
+<li><strong>"the client ... has reached the fair-use limit" or "is making more than {CLIENT_MINUTE_BUDGET} requests a minute across all of its connections":</strong> the per-client limit above. It resets at the time the message gives; for more, write to <a href="mailto:{CONTACT}">{CONTACT}</a>.</li>
 <li><strong>"GetMovely is not answering right now":</strong> try again in a minute; <a href="/mcp/health">the status page</a> says whether the server is up.</li>
 <li><strong>The assistant cannot connect at all:</strong> check that the URL is exactly <code>{MCP_URL}</code>, that the transport is HTTP (Streamable HTTP), and that no sign-in or key was entered: there is none.</li>
 </ul>
@@ -1536,6 +1875,222 @@ async def server_json(request: Request) -> Response:
         "icons": [{"src": f"{PUBLIC}/static/icon-512.png", "mimeType": "image/png", "sizes": ["512x512"]}],
         "remotes": [{"type": "streamable-http", "url": MCP_URL}],
     })
+
+
+# ---------------------------------------------------------------- REST mirror (0.6.5)
+# The same tools as plain HTTP, for clients that speak OpenAPI and not MCP: a
+# ChatGPT custom GPT (Actions), a script, an agent framework without an MCP
+# client. POST /mcp/api/{tool} with the tool's arguments as the JSON body runs
+# mcp.call_tool, the very function a tools/call runs: the same argument
+# validation, the same logged() line (proto "rest"), the same per-caller and
+# per-client budgets, the same backend headers and probe marker. Before the
+# tool runs, an `ev: rpc` line with method tools/call is written, exactly as
+# RpcLog does for MCP, so the stats reader counts a REST request whose
+# arguments fail validation the way it counts an MCP one. /mcp/openapi.json is
+# generated from the registered tools at first use (warmed in the lifespan),
+# never from a list kept by hand.
+OPENAPI_URL = f"{MCP_URL}/openapi.json"
+REST_PREFIX = "/mcp/api/"
+REST_PROTO = "rest"
+REST_MAX_BODY = 64 * 1024
+# OpenAI's GPT Actions limits (developers.openai.com/api/docs/actions/production, read 2026-12-01):
+# 300 characters for an endpoint's description or summary, 700 for a parameter's.
+API_DESC_MAX = 300
+API_PARAM_DESC_MAX = 700
+_OPENAPI: dict | None = None
+
+
+class RestContext(Context):
+    """A tool Context for a REST call: the request's headers, and `rest` as the
+    protocol, which is what logged() writes to `proto`."""
+    _rest_headers: dict | None = None
+
+    def __init__(self, headers: dict) -> None:
+        super().__init__(mcp_server=mcp)
+        self._rest_headers = headers
+
+    @property
+    def headers(self):
+        return self._rest_headers
+
+    @property
+    def protocol_version(self):
+        return REST_PROTO
+
+
+def _cut_words(text: str, limit: int) -> str:
+    if len(text) <= limit:
+        return text
+    cut = text[:limit - 1]
+    return (cut[:cut.rfind(" ")] if " " in cut else cut).rstrip(",;:") + "…"
+
+
+def _api_description(text: str, limit: int = API_DESC_MAX) -> str:
+    """The tool's opening sentences, as many whole ones as fit in `limit`. When
+    that leaves little (a first sentence that is a question, or one longer than
+    the limit), the next sentence is cut at a word with an ellipsis."""
+    flat = " ".join((text or "").split())
+    sentences = re.split(r"(?<=[.!?])\s+(?=[A-Z(\"'])", flat)
+    out, used = "", 0
+    for s in sentences:
+        cand = f"{out} {s}".strip()
+        if len(cand) > limit:
+            break
+        out, used = cand, used + 1
+    if len(out) < limit // 2 and used < len(sentences):
+        out = _cut_words(f"{out} {sentences[used]}".strip(), limit)
+    return out
+
+
+def _api_schema(node: Any) -> Any:
+    """An input schema made plain for OpenAPI 3.1 and GPT Actions: an optional
+    parameter's `anyOf [X, null]` becomes X (leaving it out means null), and
+    `default: null` goes. Enums, minimums, maximums and patterns stay."""
+    if isinstance(node, list):
+        return [_api_schema(v) for v in node]
+    if not isinstance(node, dict):
+        return node
+    node = dict(node)
+    alts = node.get("anyOf")
+    if isinstance(alts, list):
+        real = [a for a in alts if a != {"type": "null"}]
+        if len(real) == 1 and len(real) < len(alts) and isinstance(real[0], dict):
+            del node["anyOf"]
+            node = {**real[0], **node}
+    if "default" in node and node["default"] is None:
+        del node["default"]
+    if isinstance(node.get("description"), str):
+        node["description"] = _cut_words(node["description"], API_PARAM_DESC_MAX)
+    return {k: _api_schema(v) for k, v in node.items()}
+
+
+async def _openapi() -> dict:
+    global _OPENAPI
+    if _OPENAPI is not None:
+        return _OPENAPI
+    group_of = {n: g for g, names in TOOL_GROUPS for n in names}
+    err = {"$ref": "#/components/schemas/Error"}
+
+    def resp(desc: str, schema: dict, retry: bool = False) -> dict:
+        r = {"description": desc, "content": {"application/json": {"schema": schema}}}
+        if retry:
+            r["headers"] = {"Retry-After": {"description": "Seconds to wait before asking again.",
+                                            "schema": {"type": "integer"}}}
+        return r
+
+    paths = {}
+    for t in await mcp.list_tools():
+        schema = _api_schema(t.input_schema)
+        schema.pop("title", None)
+        schema.setdefault("type", "object")
+        schema.setdefault("properties", {})
+        paths[f"{REST_PREFIX}{t.name}"] = {"post": {
+            "operationId": t.name,
+            "summary": t.title or t.name,
+            "description": _api_description(t.description or ""),
+            "tags": [group_of.get(t.name, "More")],
+            "x-openai-isConsequential": False,
+            "requestBody": {"required": True, "content": {"application/json": {"schema": schema}}},
+            "responses": {
+                "200": resp("The tool's answer: the same JSON an MCP tools/call returns.",
+                            {"type": "object", "additionalProperties": True}),
+                "400": resp("The arguments were not valid, or the tool could not answer them; `error` says why.", err),
+                "404": resp("No tool by that name.", err),
+                "429": resp("A fair-use limit was reached; wait Retry-After seconds.", err, retry=True),
+            },
+        }}
+    _OPENAPI = {
+        "openapi": "3.1.0",
+        "info": {
+            "title": "GetMovely UK property data",
+            "version": VERSION,
+            "description": ("Public-record property data for every home in England and Wales from GetMovely "
+                            "(sold prices, Energy Performance Certificates, homes for sale and off the market, "
+                            "areas, stamp duty, guides). The same tools as the MCP server at "
+                            f"{MCP_URL}, as plain HTTP. Terms: {PUBLIC}/terms. Privacy: {PUBLIC}/privacy."),
+            "contact": {"name": "GetMovely", "email": "contact@getmovely.co.uk", "url": MCP_URL},
+        },
+        "servers": [{"url": PUBLIC}],
+        "security": [],
+        "paths": paths,
+        "components": {"schemas": {"Error": {
+            "type": "object",
+            "properties": {"error": {"type": "string"}, "tool": {"type": "string"}},
+            "required": ["error"],
+        }}},
+    }
+    return _OPENAPI
+
+
+@mcp.custom_route("/mcp/openapi.json", methods=["GET"])
+async def openapi_json(request: Request) -> Response:
+    return JSONResponse(await _openapi(), headers={"Cache-Control": "public, max-age=300",
+                                                   "Access-Control-Allow-Origin": "*"})
+
+
+def _rest_error(status: int, message: str, tool: str, retry_after: int | None = None) -> Response:
+    headers = {"Cache-Control": "no-store"}
+    if retry_after:
+        headers["Retry-After"] = str(retry_after)
+    return JSONResponse({"error": message, "tool": tool}, status_code=status, headers=headers)
+
+
+def _rest_rpc_line(headers: dict, tool: str) -> None:
+    """The `ev: rpc` line RpcLog writes for an MCP tools/call, for a REST one."""
+    ip = (headers.get("cf-connecting-ip") or headers.get("x-forwarded-for") or "").split(",")[0].strip() \
+        or (LOCAL_IP or "local")
+    _write_log({"ts": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "ev": "rpc", "caller": _ip_hash(ip),
+                "ua": headers.get("user-agent", "")[:160],
+                "probe": _probe_value(headers.get("x-gm-probe", "")) or None,
+                "country": _country_value(headers.get("cf-ipcountry", "")) or None,
+                "method": "tools/call", "proto": REST_PROTO, "tool": tool[:40]})
+
+
+@mcp.custom_route(REST_PREFIX + "{tool}", methods=["GET", "HEAD", "POST"])
+async def rest_call(request: Request) -> Response:
+    name = request.path_params["tool"]
+    if request.method != "POST":
+        return JSONResponse({"error": f"POST the tool's arguments as JSON; the operations are described at {OPENAPI_URL}",
+                             "tool": name}, status_code=405,
+                            headers={"Allow": "POST", "Cache-Control": "no-store"})
+    headers = {k.lower(): v for k, v in request.headers.items()}
+    try:
+        _rest_rpc_line(headers, name)
+    except Exception as e:  # logging must never break a request
+        log.warning("rest rpc log: %s", e)
+    if name not in {t["name"] for t in await _tool_summaries()}:
+        return _rest_error(404, f"Unknown tool: {name}. The tools are listed at {OPENAPI_URL}", name)
+    body = await request.body()
+    if len(body) > REST_MAX_BODY:
+        return _rest_error(413, f"The request body is over {REST_MAX_BODY} bytes.", name)
+    try:
+        args = json.loads(body) if body.strip() else {}
+    except ValueError:
+        return _rest_error(400, "The request body is not JSON; send the tool's arguments as a JSON object.", name)
+    if not isinstance(args, dict):
+        return _rest_error(400, "The request body must be a JSON object of the tool's arguments.", name)
+    try:
+        res = await mcp.call_tool(name, args, RestContext(headers))
+    except ToolError as e:
+        cause = e.__cause__
+        if isinstance(cause, ToolFailure):
+            return _rest_error(cause.status, str(cause), name, cause.retry_after)
+        if isinstance(e, ToolFailure):
+            return _rest_error(e.status, str(e), name, e.retry_after)
+        if type(e).__name__ == "UnexpectedToolError":
+            log.warning("rest %s failed", name, exc_info=True)
+            return _rest_error(500, f"The tool {name} failed; please try again or write to {CONTACT}.", name)
+        return _rest_error(400, str(e), name)
+    if getattr(res, "is_error", False):
+        text = " ".join(getattr(c, "text", "") for c in (res.content or []))
+        return _rest_error(400, text or "The tool could not answer.", name)
+    out = getattr(res, "structured_content", None)
+    if not isinstance(out, dict):
+        try:
+            out = json.loads(res.content[0].text)
+        except (AttributeError, IndexError, TypeError, ValueError):
+            return _rest_error(500, f"The tool {name} returned no JSON.", name)
+    return JSONResponse(out, headers={"Cache-Control": "no-store"})
 
 
 # ---------------------------------------------------------------- 0.2.0 modules
@@ -1680,6 +2235,7 @@ mcp_app = mcp.streamable_http_app(streamable_http_path="/mcp", json_response=Tru
 @asynccontextmanager
 async def lifespan(app: Starlette):
     async with mcp.session_manager.run():
+        await _openapi()      # the REST mirror's description, from the tools as registered
         yield
     if _client is not None:
         await _client.aclose()

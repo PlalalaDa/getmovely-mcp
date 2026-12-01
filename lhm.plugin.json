@@ -226,7 +226,7 @@
     {
       "name": "get_address",
       "title": "Address card",
-      "description": "One home's card, the quick answer to \"is this house for sale\" and \"does the owner\nlive there\": full address, last sale, freehold or leasehold, whether it is\nowner-occupied (from its Energy Performance Certificate), whether it is listed for sale\n(with the portal, the agent and the link to the advert), its response likelihood (High\n= listed for sale and owner-occupied), and the link that opens a letter to its owner\non GetMovely.\n\nUse it for those yes/no facts about a home you already have an `akey` for (from\nsearch_addresses or any row another tool returned). For prices, energy, the street and\nthe area use address_report (everything) or the single-topic tools. An `akey` comes\nonly from another tool's answer; an unknown one fails with \"address not found\". A field that is null means no\npublic record, not \"no\": `owner_occupied` null is not the same as false.",
+      "description": "One home's card, the quick answer to \"is this house for sale\" and \"does the owner\nlive there\": full address, last sale, freehold or leasehold, whether it is\nowner-occupied (from its Energy Performance Certificate), whether it is listed for sale\n(with the portal, the agent and the link to the advert), its response likelihood (High\n= listed for sale and owner-occupied), and the link that opens a letter to its owner\non GetMovely.\n\nUse it for those yes/no facts about a home you already have an `akey` for (from\nsearch_addresses or any row another tool returned). For prices, energy, the street and\nthe area use address_report (everything) or the single-topic tools. An `akey` comes\nonly from another tool's answer; an unknown one fails with \"address not found\". A field that is null means no\npublic record, not \"no\": `owner_occupied` null is not the same as false. `certificate_record`\nsays what the home's certificate recorded about who lives there (owner-occupied or rented)\nand in which month, and whether the home has sold since.",
       "inputSchema": {
         "properties": {
           "akey": {
@@ -1762,5 +1762,5 @@
       }
     }
   ],
-  "version": "0.6.3"
+  "version": "0.6.5"
 }
