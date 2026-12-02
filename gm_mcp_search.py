@@ -641,4 +641,9 @@ def register(core):
                    next_step="Give the person letter_url. It opens the letter to this home with the text "
                              "filled in; they review it, preview it and send it themselves. Sending needs "
                              "a free GetMovely account and is limited to two letters a week.",
+                   or_send_it_yourself="A client connected to GetMovely's acting server "
+                                       f"({core.ACT_URL}) can send this letter itself once the person "
+                                       "approves these exact words (prepare_letter, then send_letter) "
+                                       "and follow the owner's reply with check_updates. The person "
+                                       f"connects an assistant at {core.CONNECT_URL}.",
                    nothing_sent="This call sent nothing and stored nothing.")

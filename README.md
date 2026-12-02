@@ -35,10 +35,11 @@ read the full report on one address. Free, read-only, no account, no API key.
 - "Anything to worry about before I offer on 12 Example Street? Flood, planning, schools, broadband."
 - "How quickly are homes selling in SW19 right now?"
 - "How much stamp duty on £450,000 as a first-time buyer?"
+- "Is anyone looking to buy a house in BS7, and what are they offering?"
 - "Compare BS7, M20 and SW19 for terraced houses at 90 m²."
 - "This listing hides the house number but shows it sold for £310k in 2012 and £450k in 2019. Which house is it?"
 
-## Tools (26)
+## Tools (28)
 
 | Group | Tools |
 |---|---|
@@ -46,6 +47,7 @@ read the full report on one address. Free, read-only, no account, no API key.
 | Find a home | `search_addresses`, `find_address_from_sale_history`, `get_address` |
 | One home | `address_report`, `buyer_checks`, `negotiation_brief`, `sale_history`, `price_check`, `energy_performance`, `compare_homes`, `whats_nearby`, `tenure_check`, `house_age`, `street_price_per_m2` |
 | An area | `area_overview`, `compare_areas`, `price_trends`, `district_statistics` |
+| Buyers and demand | `buyers_looking`, `buyer_demand` |
 | Guides | `search_guides`, `read_guide` |
 
 Plus six prompts (viewing brief, fair price, find the address behind a listing,

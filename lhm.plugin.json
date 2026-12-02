@@ -1703,6 +1703,78 @@
       }
     },
     {
+      "name": "buyers_looking",
+      "title": "Buyers looking in an area (the buyer register)",
+      "description": "What buyers have said they would pay for a home in one postcode district: the standing\noffers on GetMovely's buyer register. Each row is one buyer's budget, the kind of home and\nbedrooms they want, their position (cash, chain free and so on), their timing, an optional\nnote and a reference such as B-7KQ2; never a name or a contact detail. Counts come split\ninto offers posted by people and offers posted through AI assistants, and each row says\nwhich. Use it for \"is anyone looking to buy in BS7\", \"what are buyers offering for a house\nhere\", or for an owner wondering whether to sell. A standing offer is not binding: it is\nwhat someone would pay, subject to contract. The register is new, so an empty district\nmeans nobody has posted there yet, not that nobody is looking. Newest 20; the page in `url`\nhas the rest, and is where a person posts one or, as the owner of a home that fits,\nresponds.",
+      "inputSchema": {
+        "properties": {
+          "area": {
+            "description": "A postcode district such as 'BS7', 'SW19' or 'M20' (a full postcode is accepted; only the district is used).",
+            "maxLength": 12,
+            "minLength": 2,
+            "title": "Area",
+            "type": "string"
+          },
+          "property_type": {
+            "anyOf": [
+              {
+                "enum": [
+                  "house",
+                  "flat",
+                  "bungalow"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Only offers that would take this kind of home (offers for any kind are kept). 'flat' includes maisonettes.",
+            "title": "Property Type"
+          }
+        },
+        "required": [
+          "area"
+        ],
+        "type": "object",
+        "title": "buyers_lookingArguments"
+      },
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      }
+    },
+    {
+      "name": "buyer_demand",
+      "title": "Buyer demand in a postcode district",
+      "description": "How much interest GetMovely has seen in an area in the last 30 days: the number of\ndistinct people on the website and distinct AI assistants (asking for someone) who asked\nabout a postcode district, counted apart, what they asked about (homes for sale there,\nwhat sold there, one particular home, homes not for sale), where the district ranks among\nthe districts shown, and how many of its homes were opened. Use it for \"are buyers\nlooking in my area\", \"is there demand for homes in BS7\", \"which areas are people asking\nabout\".\n\nA district is shown only when at least three distinct askers asked about it; below that\nthe answer has `shown: false` and no figure, which means too little to show, not zero\ninterest. It measures interest on GetMovely alone, not the market: for prices and how\nfast homes sell use area_overview, and for one home's own demand its owner can use\nhttps://getmovely.co.uk/tools/home-demand.",
+      "inputSchema": {
+        "properties": {
+          "area": {
+            "description": "A postcode district such as 'SW19', 'BS7' or 'M6' (a full postcode is accepted; only the district is used), a place named as a whole ('London', 'Leeds'), or 'England and Wales' for the national figures and the districts most asked about.",
+            "maxLength": 60,
+            "minLength": 2,
+            "title": "Area",
+            "type": "string"
+          }
+        },
+        "required": [
+          "area"
+        ],
+        "type": "object",
+        "title": "buyer_demandArguments"
+      },
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      }
+    },
+    {
       "name": "search_guides",
       "title": "Search the guides",
       "description": "GetMovely's plain-English guides to buying and selling homes in England and\nWales: contacting an owner directly and the law on it, buying or selling without an\nestate agent, finding who owns a property or the address behind a listing, how\noften sales fall through, speeding a sale up, best and final offers, stopping\nunwanted letters. Returns the closest guides with a one-paragraph summary and the\nquestions each answers; read_guide gives the full text with its sources.",
@@ -1762,5 +1834,5 @@
       }
     }
   ],
-  "version": "0.6.5"
+  "version": "0.7.0"
 }
