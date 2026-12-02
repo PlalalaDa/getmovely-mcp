@@ -2,3 +2,4 @@ __pycache__/
 .venv/
 mcp_calls.log
 .caller_salt
+.caller_salt.lock
