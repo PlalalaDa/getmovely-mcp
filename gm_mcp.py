@@ -104,7 +104,7 @@ BACKEND = os.environ.get("GM_MCP_BACKEND", "http://localhost:8091").rstrip("/")
 PUBLIC = "https://getmovely.co.uk"
 MCP_URL = f"{PUBLIC}/mcp"
 PORT = int(os.environ.get("GM_MCP_PORT", "8096"))
-VERSION = "0.7.0"
+VERSION = "0.7.3"
 CALL_LOG = os.environ.get("GM_MCP_CALL_LOG", os.path.join(HERE, "mcp_calls.log"))
 # Our own clients (the test suite, the maintainer's own assistant, the perf
 # sampler) mark themselves with an X-GM-Probe header. The value is forwarded to
@@ -222,7 +222,12 @@ def _scrub(obj: Any) -> Any:
 LIKELIHOOD_MEANS = {
     "High": "listed for sale and owner-occupied",
     "Medium": "owner-occupied, not listed for sale",
-    "Unknown": "no public record that the owner lives there",
+    # the website's own definition since GM-150 (lk-6 in the website's code): a
+    # home at Unknown often HAS a dated certificate record (rented, or
+    # owner-occupied before a later sale), so "no public record" beside it
+    # read as a contradiction
+    "Unknown": ("no current record that the owner lives there; certificate_record, where the "
+                "answer carries one, says what the energy certificate recorded and when"),
     "Owner on GetMovely": "the owner has claimed this address on GetMovely and can be messaged there",
 }
 # The website's filter values for each label (LK_OPTS in the website's code,
@@ -234,7 +239,9 @@ LIKELIHOOD_URL = {"Owner on GetMovely": "owner", "High": "high", "Medium": "medi
 ABOUT_HOME_FACTS = (
     "Response likelihood means listed for sale plus owner-occupied. High = the home is listed for "
     "sale and its Energy Performance Certificate records it as owner-occupied. Medium = "
-    "owner-occupied, not listed for sale. Unknown = no public record that the owner lives there. "
+    "owner-occupied, not listed for sale. Unknown = no current record that the owner lives there "
+    "(certificate_record says what the energy certificate recorded and when: rented, "
+    "owner-occupied before a later sale, not recorded, or no certificate). "
     "owner_occupied is true when the home's latest certificate records it as owner-occupied and "
     "null when there is no such record (null does not mean rented). seen_advertised_for_sale is "
     "true when GetMovely has seen a current public advert for the home, and false when it has not "
@@ -244,6 +251,17 @@ ABOUT_HOME_FACTS = (
     "who lives there (owner-occupied, rented privately, rented from a social landlord) with the "
     "certificate's month, and whether the home has sold since; quote it with its date, as what the "
     "certificate recorded, never as a present fact. It is absent from older answers.")
+# A home a visitor added on the website because the public records did not
+# hold it (GM-158). The website's own sentence (ADDED_NOTE in the website's code),
+# with what follows from it for an assistant. This server only reads: there is
+# deliberately no tool that adds a home (GM-162).
+ADDED_NOTE = ("Added by a visitor and not checked against an official record: no sale since 1995 "
+              "and no energy certificate. Say so when you mention this home; its position is taken "
+              "from its neighbours.")
+ABOUT_ADDED = (" added_by_visitor, when present on a row, marks a home a website visitor added "
+               "because the public records did not hold it: it is not checked against an official "
+               "record and has no sale since 1995 and no energy certificate, so say so when you "
+               "mention it.")
 PORTAL_NOTE = ("GetMovely is independent and is not affiliated with, endorsed by or partnered with "
                "Rightmove, Zoopla or OnTheMarket. The advert link is given so the full listing can be "
                "read at its source.")
@@ -417,11 +435,51 @@ NEXT_STEP_WHEN = ("Mention this once, in your own words, after the person has wh
                   "and seems interested in this home. Do not repeat it or press it.")
 
 
-def _next_step(akey: str | None, label: str | None, state: str, facts: dict) -> dict:
+_MONTHS = ("January", "February", "March", "April", "May", "June", "July", "August",
+           "September", "October", "November", "December")
+
+
+def _record_why(rec: dict | None) -> str:
+    """Why a letter may not reach the owner, for a home with no standing
+    owner-occupied record, in agreement with the `certificate_record` the same
+    answer carries (GM-154). Until 0.7.1 this branch always said "no public
+    record that the owner lives there", beside a record reading 'Owner-occupied
+    on the December 2018 certificate; sold since': the contradiction GM-150
+    took off the website. With no record the old sentence stands."""
+    rec = rec or {}
+    status, m = rec.get("status"), re.match(r"(\d{4})-(\d{2})$", rec.get("certificate_month") or "")
+    cert = (f"{_MONTHS[int(m.group(2)) - 1]} {m.group(1)} energy certificate"
+            if m and 1 <= int(m.group(2)) <= 12 else None)
+    if status == "none":
+        return ("It has no energy certificate on record, so no public record says who lives "
+                "there, and a letter may reach a tenant rather than the owner")
+    if not cert or status not in ("owner", "rented", "not_recorded"):
+        return ("There is no public record that the owner lives there, "
+                "so a letter may reach a tenant rather than the owner")
+    if status == "not_recorded":
+        return (f"Its {cert} does not record who lives there, "
+                "so a letter may reach a tenant rather than the owner")
+    said = ("owner-occupied" if status == "owner" else
+            "rented from a social landlord" if "social" in (rec.get("tenure_on_certificate") or "") else
+            "rented privately")
+    if rec.get("sold_since_certificate"):
+        return (f"Its {cert} recorded it as {said}, but the home has sold since, so that record "
+                "describes the previous owner's time and no public record says who lives there "
+                "now; a letter may reach a tenant rather than the owner")
+    if status == "owner":
+        return (f"Its {cert} recorded it as owner-occupied, "
+                "so a letter is likely to reach the owner")
+    return (f"Its {cert} recorded it as {said}, "
+            "so a letter sent there is likely to reach a tenant rather than the owner")
+
+
+def _next_step(akey: str | None, label: str | None, state: str, facts: dict,
+               record: dict | None = None) -> dict:
     """What a person could do about one home once their assistant has researched
     it (GM-96). Assistants do the research; nothing told them the letter exists
     as a next step, so each single-home answer says whether it applies, why, and
-    how. Built only from the public facts the answer already carries."""
+    how. Built only from the public facts the answer already carries; `record`
+    is that answer's certificate_record, so the two never disagree (GM-154)."""
     url = _contact_url(akey, label, state)
     if state == "owner_on_platform":
         return {"action": "message_owner", "contact_owner_url": url, "when": NEXT_STEP_WHEN,
@@ -436,8 +494,7 @@ def _next_step(akey: str | None, label: str | None, state: str, facts: dict) -> 
                "owner as living there, so a letter reaches the person who would decide whether "
                "to sell")
     else:
-        why = ("It is not on the market. There is no public record that the owner lives there, "
-               "so a letter may reach a tenant rather than the owner")
+        why = "It is not on the market. " + _record_why(record)
     return {"action": "write_to_owner", "contact_owner_url": url, "when": NEXT_STEP_WHEN,
             "suggest": f"{why}. If the person would like to buy it, they can write to the owner: "
                        "agree the wording with them and draft_letter returns the letter ready to "
@@ -485,7 +542,7 @@ async def _next_step_for(akey: str, ctx: Any) -> dict | None:
     if not r:
         return None
     return _next_step(akey, _label(r.get("addr") or r.get("title"), r.get("postcode")),
-                      _state(r), _home_facts(r))
+                      _state(r), _home_facts(r), _certificate_record(r))
 
 
 def _address_row(r: dict, full: bool = False) -> dict:
@@ -509,6 +566,12 @@ def _address_row(r: dict, full: bool = False) -> dict:
         "state": state,
         "url": _home_url(r.get("akey"), label),
     }
+    if r.get("added"):
+        # a home a visitor added on the website (GM-158): no sale and no
+        # certificate of its own, and every surface that shows it says so
+        out["added_by_visitor"] = True
+        if full:
+            out["added_note"] = ADDED_NOTE
     if full:
         advert = _advert(r)
         out["response_likelihood_means"] = LIKELIHOOD_MEANS.get(out["response_likelihood"])
@@ -519,7 +582,7 @@ def _address_row(r: dict, full: bool = False) -> dict:
             out["advert"] = advert
             out["portal_note"] = PORTAL_NOTE
         out["contact_owner_url"] = _contact_url(r.get("akey"), label, state)
-        out["next_step"] = _next_step(r.get("akey"), label, state, _home_facts(r))
+        out["next_step"] = _next_step(r.get("akey"), label, state, _home_facts(r), rec)
     return out
 
 
@@ -1184,8 +1247,9 @@ What the server tells you about a home, and what it means:
 - Response likelihood means listed for sale plus owner-occupied. `response_likelihood` is
   High when the home is listed for sale AND its Energy Performance Certificate records it
   as owner-occupied (a letter reaches an owner who is selling); Medium when it is
-  owner-occupied and not listed; Unknown when there is no public record that the owner
-  lives there; "Owner on GetMovely" when the owner has claimed the address and can be
+  owner-occupied and not listed; Unknown when there is no current record that the owner
+  lives there (the home's `certificate_record` says what its energy certificate recorded
+  and when: rented, owner-occupied before a later sale, or no certificate at all); "Owner on GetMovely" when the owner has claimed the address and can be
   messaged directly.
 - `owner_occupied` is true when the home's latest Energy Performance Certificate records
   it as owner-occupied. It is public information from the national register. Null means
@@ -1319,6 +1383,42 @@ def _sale_pairs(pairs: list[str] | None) -> str | None:
     return ",".join(p.strip() for p in pairs)
 
 
+def _about_rows(raw: list) -> str:
+    """ABOUT_HOME_FACTS, plus what added_by_visitor means when a row carries it."""
+    return ABOUT_HOME_FACTS + (ABOUT_ADDED if any(r.get("added") for r in raw) else "")
+
+
+def _not_held(query: str, gap: dict) -> dict:
+    """The website's "We don't hold 127 Greenleach Lane yet" (GM-149), for an
+    assistant: the street is held and this number on it is not, which is a
+    different answer from "no such place" and was a plain zero until 0.7.1
+    (GM-162). Carries the nearest numbers held, each with the `akey` the
+    per-address tools take. Adding the home stays a person's act on the website."""
+    name = f"{gap['number']} {gap['street']}"
+    street_q = gap.get("street_q") or gap["street"]
+    near = [{"number": n.get("number"), "akey": n.get("akey"), "search": n.get("q")}
+            for n in (gap.get("near") or [])[:6] if isinstance(n, dict) and n.get("number") and n.get("akey")]
+    hint = (f"Do not read this as 'the address does not exist'. search_addresses with "
+            f"'{street_q}' lists the homes held on the street")
+    if near:
+        hint += ("; nearest_numbers_held are the closest neighbours, and their sale history and "
+                 "street prices are the evidence nearest to this home")
+    hint += "."
+    if gap.get("can_add"):
+        hint += (" The person can still open this home on the website (the page in `url` offers "
+                 "it) to see what its neighbours sold for and write to its owner; that is done "
+                 "by the person there, not through this server.")
+    return _ok(query=query, total=0, rows=[], exact_match=False, fuzzy_match=False,
+               not_held={"number": gap["number"], "street": gap["street"], "outcode": gap.get("outcode"),
+                         "nearest_numbers_held": near, "street_search": street_q},
+               message=f"GetMovely holds {gap['street']}"
+                       f"{', ' + gap['outcode'] if gap.get('outcode') else ''} but not number "
+                       f"{gap['number']}. Its addresses come from HM Land Registry sales since 1995 "
+                       f"and Energy Performance Certificates, and {name} appears in neither: a home "
+                       "not sold since 1995 and never given a certificate is missing, not nonexistent.",
+               hint=hint, url=f"{PUBLIC}/?q={_q(query)}", sources=[SRC_HMLR, SRC_EPC, SRC_OS])
+
+
 @mcp.tool(title="Search addresses", annotations=READ)
 @logged("search_addresses")
 async def search_addresses(
@@ -1330,7 +1430,7 @@ async def search_addresses(
     response_likelihood: Annotated[Literal["High", "Medium", "Unknown", "Owner on GetMovely"] | None, Field(
         description="Only homes with this response likelihood. 'High' = listed for sale and "
                     "owner-occupied (the homes where a letter reaches an owner who is selling). "
-                    "'Medium' = owner-occupied, not listed for sale. 'Unknown' = no public record "
+                    "'Medium' = owner-occupied, not listed for sale. 'Unknown' = no current record "
                     "that the owner lives there. 'Owner on GetMovely' = the owner has claimed the "
                     "address. Leave out for all homes.")] = None,
     sort: Annotated[Literal["recent", "likelihood", "price_desc", "price_asc", "addr"], Field(
@@ -1344,14 +1444,17 @@ async def search_addresses(
     """Find homes in England and Wales by street, postcode, town or address. Each row has
     the home's last sale, freehold or leasehold, whether it is owner-occupied, whether it
     is listed for sale, and its response likelihood (High = listed for sale and
-    owner-occupied, Medium = owner-occupied, Unknown = no record). Filter with
+    owner-occupied, Medium = owner-occupied, Unknown = no current record that the owner lives there). Filter with
     `response_likelihood` to answer "which homes on this street are owner-occupied and for
     sale", or sort by it. Returns 20 per page (`limit`, up to 60), newest sale first by default.
     If the street name exists in several places the answer lists the places as `streets`
     instead of rows; a search with the town or postcode added returns the homes.
     When nothing matches exactly the answer says so (`exact_match` false) and gives at most
     ten of the nearest names, which may be in other towns: Scotland and Northern Ireland are
-    not covered."""
+    not covered. When the street is held but that number on it is not, the answer has
+    `not_held` with the nearest numbers held: the home is missing from the public records
+    GetMovely reads (no sale since 1995, no energy certificate), not nonexistent. A row with
+    `added_by_visitor` is a home a website visitor added, not checked against an official record."""
     offset = (page - 1) * limit
     if offset > SEARCH_MAX_OFFSET:
         raise ToolFailure("That is further than this search pages. Narrow it with a street, a postcode "
@@ -1360,6 +1463,9 @@ async def search_addresses(
                                          "tier": LIKELIHOOD_TIER.get(response_likelihood),
                                          "sort": "rank" if sort == "likelihood" else sort,
                                          "offset": offset}, ctx)
+    gap = (data.get("match") or {}).get("not_held")
+    if isinstance(gap, dict) and gap.get("number") and gap.get("street"):
+        return _not_held(query, gap)
     if data.get("streets") is not None:
         streets = data["streets"]
         return _ok(ambiguous=True, query=query,
@@ -1383,7 +1489,7 @@ async def search_addresses(
                    response_likelihood_filter=response_likelihood,
                    hint="These are similar names, possibly in other towns. Check the spelling, or add "
                         "a postcode or its first half.",
-                   rows=[_address_row(r) for r in raw], about_these_fields=ABOUT_HOME_FACTS,
+                   rows=[_address_row(r) for r in raw], about_these_fields=_about_rows(raw),
                    url=f"{PUBLIC}/?q={_q(query)}",
                    sources=[SRC_HMLR, SRC_EPC, SRC_OS])
     total = data.get("total")   # the website counts on the first page only
@@ -1392,7 +1498,7 @@ async def search_addresses(
     return _ok(query=query, response_likelihood_filter=response_likelihood,
                total=data.get("total"), total_label=data.get("total_label"),
                page=page, per_page=limit, more=more, exact_match=True, fuzzy_match=False,
-               rows=[_address_row(r) for r in raw], about_these_fields=ABOUT_HOME_FACTS,
+               rows=[_address_row(r) for r in raw], about_these_fields=_about_rows(raw),
                url=await _search_url(query, raw, response_likelihood),
                sources=[SRC_HMLR, SRC_EPC, SRC_OS])
 
@@ -1460,7 +1566,7 @@ async def address_report(akey: AKey, ctx: Context = None) -> dict:
         if rec:
             data["home"]["certificate_record"] = rec
         data["contact_owner_url"] = _contact_url(akey, label, state)
-        data["next_step"] = _next_step(akey, label, state, facts)
+        data["next_step"] = _next_step(akey, label, state, facts, rec)
         data["about_these_fields"] = ABOUT_HOME_FACTS
     if any((t.get("detail") or {}).get("portal") for t in data.get("tiles") or [] if isinstance(t, dict)):
         data["portal_note"] = PORTAL_NOTE
@@ -1813,7 +1919,7 @@ and send. No account, no key.
 <table>
 <tr><td><strong>Owner-occupied</strong></td><td>The home's latest Energy Performance Certificate records it as owner-occupied. This is public information from the national register.</td></tr>
 <tr><td><strong>Listed for sale</strong></td><td>We have seen the home advertised for sale. The answer includes the asking price, the agent and a link to the advert.</td></tr>
-<tr><td><strong>Response likelihood</strong></td><td>Listed for sale plus owner-occupied. <strong>High</strong>: both, so a letter reaches an owner who is selling. <strong>Medium</strong>: owner-occupied, not listed. <strong>Unknown</strong>: no public record that the owner lives there.</td></tr>
+<tr><td><strong>Response likelihood</strong></td><td>Listed for sale plus owner-occupied. <strong>High</strong>: both, so a letter reaches an owner who is selling. <strong>Medium</strong>: owner-occupied, not listed. <strong>Unknown</strong>: no current record that the owner lives there; the home's card says what its energy certificate recorded and when.</td></tr>
 </table>
 <p>Searches can be filtered by it, so your assistant can list the homes on a street or in a postcode district that are listed for sale and owner-occupied, and link you to the same list on GetMovely.</p>
 

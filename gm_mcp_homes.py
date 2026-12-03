@@ -516,7 +516,8 @@ def register(core):
                    sources=[*(chk.get("sources") or []), core.SRC_CRIME_AIR, core.SRC_EPC,
                             core.SRC_HMLR])
         if row:
-            out["next_step"] = core._next_step(akey, label, _state(row), _home_facts(row))
+            out["next_step"] = core._next_step(akey, label, _state(row), _home_facts(row),
+                                                core._certificate_record(row))
         return _ok(**out)
 
     # ------------------------------------------------------------ compare homes

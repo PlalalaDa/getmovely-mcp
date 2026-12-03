@@ -249,7 +249,9 @@ def register(core):
         and days until adverts came down (an accepted offer or a withdrawal), by type,
         with England and Wales alongside; homes getting an energy certificate for a sale
         (the earliest public sign of supply) against a year earlier; and the share of
-        sales arranged without open marketing. Given a region, council or town instead,
+        sales arranged without open marketing; and the official UK House Price Index of
+        the council the district lies in (the index has no district figure). Given a
+        region, council or town instead,
         it answers for the whole place: for a region or council first the official UK
         House Price Index (the average price people quote, its change on a month and a
         year, by property type, the last 13 months), then per property type the typical
@@ -281,6 +283,25 @@ def register(core):
         if m:
             out["market_now"] = m
             out["sources"] = market_sources(out["sources"], mn)
+        h = mn.get("council_hpi") if isinstance(mn, dict) else None
+        if h:
+            # GM-147: the index has no district figure, so the council's is given
+            # and named as the council's, with how much of the district lies in it
+            others = "; ".join(f"{o['council']} {o['share_of_district_pct']}%" for o in h.get("other_councils") or [])
+            out["official_house_price_index"] = {
+                "what": (f"The UK House Price Index (HM Land Registry and ONS, a National Statistic) for "
+                         f"{h['council']}, the council holding {h['share_of_district_pct']}% of {oc}'s postcodes"
+                         + (f" (the rest: {others})" if others else "") + ". The index has no figure for a "
+                         "postcode district, so this is the council's mix-adjusted average price (a geometric "
+                         "mean), the headline people quote, not a figure for " + oc + " itself. Published "
+                         "monthly, about two months behind; the latest months are provisional. A different "
+                         "measure from the price per square metre above."),
+                **{k: h[k] for k in ("council", "share_of_district_pct", "month", "average_price_gbp",
+                                     "change_1m_pct", "change_12m_pct", "a_year_earlier", "by_type",
+                                     "first_time_buyer_average_price_gbp", "england_and_wales", "source")
+                   if h.get(k) is not None}}
+            if h.get("attribution") and h["attribution"] not in out["sources"]:
+                out["sources"] = [*out["sources"], h["attribution"]]
         if oc in await core._area_outcodes():
             out["sold_prices_by_street"] = f"{PUBLIC}/sold-prices/{oc.lower()}"
         # prices answered; the homes here a buyer could write to are one call away
