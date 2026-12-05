@@ -1230,7 +1230,7 @@
       "inputSchema": {
         "properties": {
           "area": {
-            "description": "Where to look: a postcode district ('BS7'), a full postcode ('SW19 1AB'), a town ('Wimbledon'), a street with its district or town ('Elm Road, BS7'), or a whole city, council or region ('Leeds', 'Camden', 'London'). Across more than four postcode districts the homes are listed without a total, and any sort but the default needs twelve districts or fewer.",
+            "description": "Where to look: a postcode district ('BS7'), a full postcode ('SW19 1AB'), a town ('Wimbledon'), a street with its district or town ('Elm Road, BS7'), or a whole city, council or region ('Leeds', 'Camden', 'London'). Across more than four postcode districts the homes are listed without a total; a whole city sorted by anything but the default can be refused when narrow filters would make it read too long.",
             "maxLength": 160,
             "minLength": 2,
             "title": "Area",
@@ -1834,5 +1834,5 @@
       }
     }
   ],
-  "version": "0.7.3"
+  "version": "0.7.4"
 }

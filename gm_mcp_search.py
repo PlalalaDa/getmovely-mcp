@@ -363,7 +363,8 @@ def register(core):
     @logged("find_homes_not_for_sale")
     async def find_homes_not_for_sale(
         area: Annotated[str, Field(min_length=2, max_length=160, description=AREA_DESC + " Across more than four postcode districts the homes are listed without a "
-                                                                                    "total, and any sort but the default needs twelve districts or fewer.")],
+                                                                                    "total; a whole city sorted by anything but the default can be refused when narrow "
+                                                                                    "filters would make it read too long.")],
         property_type: Annotated[Literal["house", "flat", "bungalow", "maisonette"] | None, Field(
             description="From the home's Energy Performance Certificate, which does not say detached, semi-detached or terraced.")] = None,
         min_floor_area_m2: Annotated[int | None, Field(ge=10, le=2000)] = None,
