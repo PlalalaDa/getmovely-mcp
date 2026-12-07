@@ -104,7 +104,7 @@ BACKEND = os.environ.get("GM_MCP_BACKEND", "http://localhost:8091").rstrip("/")
 PUBLIC = "https://getmovely.co.uk"
 MCP_URL = f"{PUBLIC}/mcp"
 PORT = int(os.environ.get("GM_MCP_PORT", "8096"))
-VERSION = "0.7.4"
+VERSION = "0.7.5"
 CALL_LOG = os.environ.get("GM_MCP_CALL_LOG", os.path.join(HERE, "mcp_calls.log"))
 # Our own clients (the test suite, the maintainer's own assistant, the perf
 # sampler) mark themselves with an X-GM-Probe header. The value is forwarded to
@@ -410,27 +410,14 @@ def _contact_url(akey: str | None, label: str | None, state: str) -> str:
 
 
 LETTER_GUIDE = f"{PUBLIC}/guides/letter-to-homeowner-asking-to-buy-house"
-ACT_URL = f"{PUBLIC}/mcp/act"
-CONNECT_URL = f"{PUBLIC}/connect"
-# The offer an assistant can make its person on a home it has just researched
-# (the maintainer 2026-12-01): "do you want me to send the letter and handle the
-# reply?". Everything in it must stay true to the acting server's behaviour:
-# the person confirms the exact words before anything is posted, two letters
-# a week are free, and replies come back through GetMovely.
-ASSISTANT_OFFER = {
-    "can": "send this letter for the person and handle the owner's reply",
-    "offer": "After the person shows real interest in this home, you can offer, in your own "
-             "words: 'Want me to write to the owner for you? GetMovely posts two letters a "
-             "week free; you approve the exact words before anything is sent, and when the "
-             "owner replies I can read it here and help you answer.' Make the offer once; "
-             "never send anything the person has not approved.",
-    "how": f"This takes GetMovely's acting server, a second endpoint at {ACT_URL} with "
-           "sign-in. If this client is connected to it, use its tools: prepare_letter "
-           "returns the exact preview, send_letter sends it after the person agrees, and "
-           "check_updates says when the owner joins and replies. If not, the person can "
-           f"connect you in about a minute at {CONNECT_URL}; letters then still work "
-           "today through contact_owner_url and draft_letter on the website.",
-}
+# What this server says about sending, on every single-home answer. A fact, not
+# a script for the assistant: the directories review this server as read-only,
+# an offer to send is one this server cannot keep, and OpenAI's plugin
+# guidelines ask that a tool does not point the model at another connector
+# (GM-D184, the maintainer 2026-12-05). The offer to send belongs to the server that
+# sends: mcp/gm_act.py.
+SENDING = ("This server only reads and sends nothing. The person writes and sends the letter "
+           "themselves on getmovely.co.uk, through contact_owner_url.")
 NEXT_STEP_WHEN = ("Mention this once, in your own words, after the person has what they asked for "
                   "and seems interested in this home. Do not repeat it or press it.")
 
@@ -500,7 +487,7 @@ def _next_step(akey: str | None, label: str | None, state: str, facts: dict,
                        "agree the wording with them and draft_letter returns the letter ready to "
                        "send, or contact_owner_url opens a blank one. Sending is free with a "
                        "free account; GetMovely prints and posts it.",
-            "assistant_can_act": ASSISTANT_OFFER,
+            "sending": SENDING,
             "how_to_write_it": LETTER_GUIDE}
 
 
@@ -1202,11 +1189,8 @@ Which tool for which question:
 - When the person has agreed the wording of a letter to an owner: draft_letter returns a
   link that opens that letter on GetMovely with the text filled in. The person reads it and
   sends it there; the tool itself sends nothing.
-- This server only reads. An assistant can also SEND the letter and carry the
-  conversation itself, for one signed-in person, through GetMovely's acting server at
-  {MCP_URL}/act (OAuth; the person connects it at {PUBLIC}/connect and approves every
-  letter's exact words). Single-home answers carry `assistant_can_act` with the offer
-  worth making once: "want me to write to the owner and handle the reply for you?"
+- This server only reads and sends nothing. A letter is written and sent by the person on
+  getmovely.co.uk: `contact_owner_url` opens it for that home.
 - A question about one known address starts with search_addresses, which turns a street, postcode or
   town into addresses and their `akey`; every per-address tool takes an `akey`. If the
   result lists `streets`, the name exists in several places; adding a town or postcode
