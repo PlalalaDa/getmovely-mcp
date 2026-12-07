@@ -104,7 +104,7 @@ BACKEND = os.environ.get("GM_MCP_BACKEND", "http://localhost:8091").rstrip("/")
 PUBLIC = "https://getmovely.co.uk"
 MCP_URL = f"{PUBLIC}/mcp"
 PORT = int(os.environ.get("GM_MCP_PORT", "8096"))
-VERSION = "0.7.5"
+VERSION = "0.7.6"
 CALL_LOG = os.environ.get("GM_MCP_CALL_LOG", os.path.join(HERE, "mcp_calls.log"))
 # Our own clients (the test suite, the maintainer's own assistant, the perf
 # sampler) mark themselves with an X-GM-Probe header. The value is forwarded to
@@ -1893,8 +1893,9 @@ and send. No account, no key.
 <tr><td><strong>Claude Code</strong></td><td><code>claude mcp add --transport http getmovely {MCP_URL}</code></td></tr>
 <tr><td><strong>ChatGPT</strong></td><td>Open <code>chatgpt.com/plugins</code>, press the plus button, choose "Add custom MCP server" and give the URL above. Whether the option appears depends on your plan and workspace settings.</td></tr>
 <tr><td><strong>Cursor, VS Code, Windsurf</strong></td><td>Add a remote MCP server of type <code>http</code> with the URL above.</td></tr>
+<tr><td><strong>Microsoft Copilot Studio</strong> (agents for Microsoft 365 Copilot and Teams)</td><td>Your agent &rsaquo; Tools &rsaquo; Add a tool &rsaquo; New tool &rsaquo; Model Context Protocol. Server URL <code>{MCP_URL}</code>, authentication <strong>None</strong>, then Create and add the connection to the agent. The orchestrator picks servers by their description, so say what it is for, for example: <em>UK homes: sold prices, for sale, owner-occupied, energy, area prices, stamp duty (England and Wales).</em></td></tr>
 <tr><td><strong>OpenClaw</strong></td><td><code>openclaw mcp add getmovely --url {MCP_URL} --transport streamable-http</code></td></tr>
-<tr><td><strong>ChatGPT custom GPT (Actions) / any HTTP client</strong></td><td>Import <code>{OPENAPI_URL}</code>, no authentication. The same tools as plain HTTP: <code>POST {PUBLIC}/mcp/api/&lt;tool&gt;</code> with the tool's arguments as a JSON body.</td></tr>
+<tr><td><strong>Any HTTP client (OpenAPI)</strong></td><td>Import <code>{OPENAPI_URL}</code>, no authentication. The same tools as plain HTTP: <code>POST {PUBLIC}/mcp/api/&lt;tool&gt;</code> with the tool's arguments as a JSON body.</td></tr>
 <tr><td><strong>Anything else</strong></td><td>Streamable HTTP at the URL above, no authentication. Registry name <code>uk.co.getmovely/getmovely</code>. Source code: <a href="https://github.com/PlalalaDa/getmovely-mcp">github.com/PlalalaDa/getmovely-mcp</a>. Listing and score: <a href="https://glama.ai/mcp/connectors/uk.co.getmovely/getmovely">Glama</a>.</td></tr>
 </table>
 
@@ -1988,6 +1989,7 @@ async def server_json(request: Request) -> Response:
         "title": "GetMovely",
         "description": "Search homes for sale and off-market, sold prices, EPC, stamp duty: 25m homes in England and Wales.",
         "websiteUrl": MCP_URL,
+        "repository": {"url": "https://github.com/PlalalaDa/getmovely-mcp", "source": "github"},
         "version": VERSION,
         "icons": [{"src": f"{PUBLIC}/static/icon-512.png", "mimeType": "image/png", "sizes": ["512x512"]}],
         "remotes": [{"type": "streamable-http", "url": MCP_URL}],

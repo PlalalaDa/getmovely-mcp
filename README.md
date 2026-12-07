@@ -21,9 +21,10 @@ read the full report on one address. Free, read-only, no account, no API key.
 | ChatGPT | Open `chatgpt.com/plugins`, press the plus button, choose "Add custom MCP server" and give the URL above (whether the option appears depends on your plan and workspace settings) |
 | Cursor, Windsurf | Add a remote MCP server of type `http` with the URL above |
 | VS Code | Copy `.vscode/mcp.json` from this repo into your workspace |
+| Microsoft Copilot Studio (agents for Microsoft 365 Copilot, Teams) | Agent, Tools, Add a tool, New tool, Model Context Protocol; server URL `https://getmovely.co.uk/mcp`, authentication None, Create, then add the connection to the agent. Give it a description that says what it is for (the orchestrator chooses by it) |
 | Gemini CLI | `gemini extensions install https://github.com/PlalalaDa/getmovely-mcp` |
 | OpenClaw | `openclaw mcp add getmovely --url https://getmovely.co.uk/mcp --transport streamable-http` |
-| ChatGPT custom GPT (Actions), any HTTP client | Import `https://getmovely.co.uk/mcp/openapi.json`, no authentication: the same tools as `POST https://getmovely.co.uk/mcp/api/<tool>` with the arguments as a JSON body |
+| Any HTTP client (OpenAPI) | Import `https://getmovely.co.uk/mcp/openapi.json`, no authentication: the same tools as `POST https://getmovely.co.uk/mcp/api/<tool>` with the arguments as a JSON body |
 
 ## What you can ask
 
