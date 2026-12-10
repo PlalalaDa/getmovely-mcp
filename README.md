@@ -35,6 +35,7 @@ read the full report on one address. Free, read-only, no account, no API key.
 - "What sold in SW19 this year for under £600k?"
 - "Is £525,000 a fair price for 12 Example Street?" (any real address)
 - "Anything to worry about before I offer on 12 Example Street? Flood, planning, schools, broadband."
+- "Which floor is this flat on, and is it the top floor?" (from its EPC, flats and maisonettes only)
 - "How quickly are homes selling in SW19 right now?"
 - "How much stamp duty on £450,000 as a first-time buyer?"
 - "Is anyone looking to buy a house in BS7, and what are they offering?"

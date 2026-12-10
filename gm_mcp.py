@@ -104,7 +104,7 @@ BACKEND = os.environ.get("GM_MCP_BACKEND", "http://localhost:8091").rstrip("/")
 PUBLIC = "https://getmovely.co.uk"
 MCP_URL = f"{PUBLIC}/mcp"
 PORT = int(os.environ.get("GM_MCP_PORT", "8096"))
-VERSION = "0.7.7"
+VERSION = "0.7.8"
 CALL_LOG = os.environ.get("GM_MCP_CALL_LOG", os.path.join(HERE, "mcp_calls.log"))
 # Our own clients (the test suite, the maintainer's own assistant, the perf
 # sampler) mark themselves with an X-GM-Probe header. The value is forwarded to
@@ -1518,7 +1518,8 @@ async def address_report(akey: AKey, ctx: Context = None) -> dict:
     Performance Certificate), whether it is listed for sale, and its response likelihood
     (High = listed for sale and owner-occupied). `tiles` is the nine-part report the
     website shows: sold-price
-    history, building type and size, energy rating with costs and improvements, local
+    history, building type and size (and which floor a flat is on, where its certificate
+    says), energy rating with costs and improvements, local
     market (price per m2 nearby), area price trend, market history (asking price, time on
     the market, the agent and the link to the advert when it is for sale), nearby
     essentials, recorded crime and air quality. `contact_owner_url` opens a letter to its

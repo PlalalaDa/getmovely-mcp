@@ -254,7 +254,7 @@
     {
       "name": "address_report",
       "title": "Address report (nine tiles)",
-      "description": "Everything GetMovely knows about one home in one call. `home` gives the facts in\nbrief: freehold or leasehold, whether it is owner-occupied (from its Energy\nPerformance Certificate), whether it is listed for sale, and its response likelihood\n(High = listed for sale and owner-occupied). `tiles` is the nine-part report the\nwebsite shows: sold-price\nhistory, building type and size, energy rating with costs and improvements, local\nmarket (price per m2 nearby), area price trend, market history (asking price, time on\nthe market, the agent and the link to the advert when it is for sale), nearby\nessentials, recorded crime and air quality. `contact_owner_url` opens a letter to its\nowner. About 15 KB: use get_address, sale_history, energy_performance or price_check\nwhen one part is enough. Limited to 60 reports per hour per caller, a limit\nsale_history, energy_performance, price_check and compare_homes share.",
+      "description": "Everything GetMovely knows about one home in one call. `home` gives the facts in\nbrief: freehold or leasehold, whether it is owner-occupied (from its Energy\nPerformance Certificate), whether it is listed for sale, and its response likelihood\n(High = listed for sale and owner-occupied). `tiles` is the nine-part report the\nwebsite shows: sold-price\nhistory, building type and size (and which floor a flat is on, where its certificate\nsays), energy rating with costs and improvements, local\nmarket (price per m2 nearby), area price trend, market history (asking price, time on\nthe market, the agent and the link to the advert when it is for sale), nearby\nessentials, recorded crime and air quality. `contact_owner_url` opens a letter to its\nowner. About 15 KB: use get_address, sale_history, energy_performance or price_check\nwhen one part is enough. Limited to 60 reports per hour per caller, a limit\nsale_history, energy_performance, price_check and compare_homes share.",
       "inputSchema": {
         "properties": {
           "akey": {
@@ -541,7 +541,7 @@
     {
       "name": "energy_performance",
       "title": "Energy performance of one home",
-      "description": "A home's Energy Performance Certificate in plain terms: rating and score now and\nthe rating it could reach, modelled running costs a year for heating, hot water and\nlighting, carbon dioxide, which parts of the building are weak (walls, roof,\nwindows), and the assessor's own list of improvements with their indicative costs.\nCosts are the assessor's model at the prices of the certificate's date, not bills.\n\nUse it for \"how efficient is this home\", \"what would it cost to heat\" and \"what\nshould I upgrade\", when an `akey` is known (from search_addresses or any row another\ntool returned). address_report carries the same certificate among its nine parts;\nhouse_age gives only the build era. A home with no certificate returns\n`certificate: false` and a `reason` (one not sold or let since 2008 may never have\nhad one); that is missing evidence, not a bad rating. Check `certificate_year`:\nan old certificate may predate later work on the home.",
+      "description": "A home's Energy Performance Certificate in plain terms: rating and score now and\nthe rating it could reach, modelled running costs a year for heating, hot water and\nlighting, carbon dioxide, which parts of the building are weak (walls, roof,\nwindows), and the assessor's own list of improvements with their indicative costs.\nFor a flat or maisonette it also gives `floor_level`, which floor the certificate\nrecords it on and whether that is the top floor; the register carries a floor on\nmost flats and on no house, so a missing one is silence, not a ground floor.\nCosts are the assessor's model at the prices of the certificate's date, not bills.\n\nUse it for \"how efficient is this home\", \"what would it cost to heat\" and \"what\nshould I upgrade\", when an `akey` is known (from search_addresses or any row another\ntool returned). address_report carries the same certificate among its nine parts;\nhouse_age gives only the build era. A home with no certificate returns\n`certificate: false` and a `reason` (one not sold or let since 2008 may never have\nhad one); that is missing evidence, not a bad rating. Check `certificate_year`:\nan old certificate may predate later work on the home.",
       "inputSchema": {
         "properties": {
           "akey": {
@@ -1834,5 +1834,5 @@
       }
     }
   ],
-  "version": "0.7.7"
+  "version": "0.7.8"
 }

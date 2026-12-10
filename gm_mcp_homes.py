@@ -102,6 +102,9 @@ def register(core):
         the rating it could reach, modelled running costs a year for heating, hot water and
         lighting, carbon dioxide, which parts of the building are weak (walls, roof,
         windows), and the assessor's own list of improvements with their indicative costs.
+        For a flat or maisonette it also gives `floor_level`, which floor the certificate
+        records it on and whether that is the top floor; the register carries a floor on
+        most flats and on no house, so a missing one is silence, not a ground floor.
         Costs are the assessor's model at the prices of the certificate's date, not bills.
 
         Use it for "how efficient is this home", "what would it cost to heat" and "what
@@ -114,8 +117,18 @@ def register(core):
         rep = await _get("/api/address-report", {"akey": akey}, ctx)
         t = _tiles(rep)
         en, bld = detail(t, "energy"), detail(t, "building")
+        # Which floor a flat is on (2026-12-10, GM-209). It belongs to the same
+        # certificate as everything else here, so it rides on this tool as well
+        # as on address_report's building tile, with the year it was lodged. A
+        # house never carries one: the register's field is flats only.
+        flr = bld.get("floor") or None
         base = dict(akey=akey, address=_report_address(rep), postcode=rep.get("postcode"),
                     property_type=bld.get("property_type"), floor_area_m2=bld.get("floor_m2"),
+                    floor_level=({"says": flr.get("says"), "floor": flr.get("level"),
+                                  "floor_number": flr.get("number"),
+                                  "top_floor": flr.get("top_floor"),
+                                  "from_certificate_year": flr.get("certificate_year")}
+                                 if flr else None),
                     verdict=verdict(t, "energy"),
                     url=_home_url(akey, _report_label(rep)), sources=[core.SRC_EPC])
         if not en.get("rating"):
