@@ -1,6 +1,7 @@
 # GetMovely MCP server
 
 [![GetMovely MCP connector](https://glama.ai/mcp/connectors/uk.co.getmovely/getmovely/badges/score.svg)](https://glama.ai/mcp/connectors/uk.co.getmovely/getmovely)
+[![M8ven Verified](https://m8ven.ai/badge/mcp/plalalada/getmovely-mcp?variant=verified)](https://m8ven.ai/mcp/plalalada/getmovely-mcp?s=readme)
 
 UK property data for your AI assistant: every home in England and Wales.
 Ask it to find homes for sale that fit a budget or a description in your own
