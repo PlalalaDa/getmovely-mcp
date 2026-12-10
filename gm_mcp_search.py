@@ -386,7 +386,8 @@ def register(core):
                         "(response likelihood Medium), where a letter reaches the owner.")] = None,
         sort: Annotated[Literal["owner_occupied_first", "longest_held", "recent", "price_asc", "price_desc", "largest"], Field(
             description="'owner_occupied_first' (default, the website's order), 'longest_held' oldest last sale "
-                        "first, 'recent' newest sale first, by last sale price, or largest floor area first.")] = "owner_occupied_first",
+                        "first, 'recent' newest sale first, by last sale price (a token sum under £1,000, such as "
+                        "£1, sorts after every real price), or largest floor area first.")] = "owner_occupied_first",
         page: Annotated[int, Field(ge=1, le=50, description=PAGE_DESC)] = 1,
         ctx: Context = None,
     ) -> dict:
@@ -414,6 +415,8 @@ def register(core):
                         "last_sale_date": core._iso(r.get("last_date")),
                         "last_sale_gbp_per_m2": r.get("last_sale_per_m2"),
                         "sales_on_record": r.get("n_sales")})
+            if r.get("last_sale_nominal"):
+                row["last_sale_nominal"] = True
             rows.append(row)
         notes = ["Not for sale means GetMovely has not seen a current public advert for the home; adverts "
                  "are re-read regularly, so a brand-new listing can be missing. get_address confirms one home.",
@@ -421,6 +424,10 @@ def register(core):
                  "Certificate; a home without one cannot match those filters.",
                  "Writing to an owner is lawful and has rules: read_guide "
                  "'is-it-legal-to-write-to-a-homeowner' before drafting, then draft_letter."]
+        if any(r.get("last_sale_nominal") for r in rows):
+            notes.append("`last_sale_nominal` marks a last sale for a token sum under £1,000 (often £1): a "
+                         "transfer the Land Registry recorded, not a market price, so it has no price per m2 "
+                         "and the price orders put it after every real price.")
         if data.get("total") is None and tenure:
             notes.append("With a tenure filter the total is not counted; `more` says whether another page exists.")
         elif data.get("total") is None and (data.get("area") or {}).get("wide"):

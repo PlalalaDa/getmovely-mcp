@@ -1417,7 +1417,7 @@
           },
           "sort": {
             "default": "owner_occupied_first",
-            "description": "'owner_occupied_first' (default, the website's order), 'longest_held' oldest last sale first, 'recent' newest sale first, by last sale price, or largest floor area first.",
+            "description": "'owner_occupied_first' (default, the website's order), 'longest_held' oldest last sale first, 'recent' newest sale first, by last sale price (a token sum under £1,000, such as £1, sorts after every real price), or largest floor area first.",
             "enum": [
               "owner_occupied_first",
               "longest_held",
@@ -1834,5 +1834,5 @@
       }
     }
   ],
-  "version": "0.7.6"
+  "version": "0.7.7"
 }
