@@ -548,7 +548,13 @@ def register(core):
         both), the nearest supermarket, primary school, station and park, recorded crime
         and air quality. Each row links its own report and the page
         that opens a letter to its owner. Counts as one address report per home against the
-        60 an hour limit."""
+        60 an hour limit.
+
+        Use it for "which of these is the better buy" once the homes are chosen; for one
+        home use address_report, for areas rather than homes compare_areas, and for many
+        homes' surroundings at once whats_nearby with `akeys`. Each key appears once; a key
+        that is not found comes back as a row with `error`, and the call fails only when
+        none is found."""
         if len(set(akeys)) != len(akeys):
             raise ToolFailure("Each address key should appear once.")
         got = await _gather([_get("/api/address-report", {"akey": a}, ctx) for a in akeys]

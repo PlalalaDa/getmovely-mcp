@@ -240,25 +240,24 @@ def register(core):
                                                   "council ('Camden', 'Manchester', 'Cornwall') or a town.")],
         ctx: Context = None,
     ) -> dict:
-        """What homes sell for in one postcode district, for every property type sold
-        there (detached, semi-detached, terraced, flats): the latest whole year's median
-        price per square metre with its quartiles and number of sales, the change since
-        the series began in 2015, and the year in progress against the same months a year
-        earlier. `market_now` is the district this month: Rightmove adverts on the market,
-        new in 28 days, the share whose latest change was a price cut, days on the market
-        and days until adverts came down (an accepted offer or a withdrawal), by type,
-        with England and Wales alongside; homes getting an energy certificate for a sale
-        (the earliest public sign of supply) against a year earlier; and the share of
-        sales arranged without open marketing; and the official UK House Price Index of
-        the council the district lies in (the index has no district figure). Given a
-        region, council or town instead,
-        it answers for the whole place: for a region or council first the official UK
-        House Price Index (the average price people quote, its change on a month and a
-        year, by property type, the last 13 months), then per property type the typical
-        price per square metre across its districts, sales, cheapest and dearest district and the change
-        on a year, with its districts side by side. Use compare_areas to set districts
-        against each other and price_trends for what tenure, energy rating or size are
-        worth within one."""
+        """Prices and the market now in one postcode district, or in a bigger place.
+
+        A district: per property type, the latest whole year's median price per m2 with
+        quartiles and sales, the change since 2015 and the year so far against a year
+        earlier. `market_now`: Rightmove adverts on the market, new in 28 days, the share
+        last cut, days on the market and until adverts came down, with England and Wales
+        alongside; sale certificates against a year earlier (the earliest sign of supply);
+        the share sold without open marketing; and the council's official UK House Price
+        Index (the index has no district figure).
+
+        A region, council or town: the UK House Price Index first (average price, change
+        on a month and a year, by type, last 13 months), then per type the typical price
+        per m2 across its districts, the cheapest and dearest, and the districts side by side.
+
+        Use it for "what are prices like in BS7" or "London property prices". Use
+        compare_areas to set districts against each other, price_trends for what tenure,
+        energy rating or size are worth within one, price_check for one home. Read-only;
+        a district with too few sales of a type leaves that type out."""
         try:
             oc = outcode_of(outcode)
         except ToolFailure:

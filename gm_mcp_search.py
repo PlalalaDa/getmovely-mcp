@@ -170,8 +170,9 @@ def register(core):
         area: Annotated[str, Field(min_length=2, max_length=160, description=AREA_DESC)],
         max_price_gbp: Annotated[int | None, Field(ge=1, le=1_000_000_000, description="Highest asking price in pounds.")] = None,
         min_price_gbp: Annotated[int | None, Field(ge=0, le=1_000_000_000, description="Lowest asking price in pounds.")] = None,
-        min_bedrooms: Annotated[int | None, Field(ge=0, le=20)] = None,
-        max_bedrooms: Annotated[int | None, Field(ge=0, le=20)] = None,
+        min_bedrooms: Annotated[int | None, Field(ge=0, le=20, description="Fewest bedrooms, as the advert states them; "
+                                                  "adverts that give no bedroom count are left out.")] = None,
+        max_bedrooms: Annotated[int | None, Field(ge=0, le=20, description="Most bedrooms, as the advert states them.")] = None,
         property_type: Annotated[Literal["house", "flat", "detached", "semi-detached", "terraced", "bungalow"] | None, Field(
             description="From the advert's own words. 'house' is any house including bungalows; "
                         "'flat' includes apartments and maisonettes; 'terraced' includes end of terrace.")] = None,
@@ -196,7 +197,13 @@ def register(core):
         per square metre, when it was listed and days on the market, the portal, agent and
         link to the advert, and for a matched home its address key, response likelihood and
         the link that opens a letter to its owner. 20 a page; `total` is every advert that
-        fits. Adverts are re-read regularly, so a brand-new listing can be missing."""
+        fits. Adverts are re-read regularly, so a brand-new listing can be missing.
+
+        Use it for criteria a buyer can count. For a home described in words ("riverside
+        flat", "needs work") or tags such as chain free use describe_homes_for_sale; for
+        homes not on the market use find_homes_not_for_sale; for one known address use
+        search_addresses. An empty answer means no advert fits, not that the area has none:
+        loosen a filter."""
         data = await _get("/api/homes/for-sale", {
             "area": area, "max_price": max_price_gbp, "min_price": min_price_gbp,
             "min_beds": min_bedrooms, "max_beds": max_bedrooms, "type": property_type,
@@ -277,10 +284,11 @@ def register(core):
                                         "shared_ownership"]] | None, Field(max_length=10,
             description="Tags derived from each advert's own text; a tagged listing is one whose advert "
                         "says it. Combine with or use instead of `description`.")] = None,
-        max_price_gbp: Annotated[int | None, Field(ge=1, le=100_000_000)] = None,
-        min_price_gbp: Annotated[int | None, Field(ge=0, le=100_000_000)] = None,
-        min_bedrooms: Annotated[int | None, Field(ge=0, le=10)] = None,
-        min_floor_area_m2: Annotated[int | None, Field(ge=10, le=2000)] = None,
+        max_price_gbp: Annotated[int | None, Field(ge=1, le=100_000_000, description="Highest asking price in pounds.")] = None,
+        min_price_gbp: Annotated[int | None, Field(ge=0, le=100_000_000, description="Lowest asking price in pounds.")] = None,
+        min_bedrooms: Annotated[int | None, Field(ge=0, le=10, description="Fewest bedrooms, as the advert states them.")] = None,
+        min_floor_area_m2: Annotated[int | None, Field(ge=10, le=2000, description="Smallest floor area in square metres; "
+                                                       "adverts with no floor area on record are left out.")] = None,
         sort: Annotated[Literal["best", "newest", "price_asc", "price_desc", "price_per_m2"], Field(
             description="'best' (default) is match order for a description and newest for tags alone.")] = "best",
         page: Annotated[int, Field(ge=1, le=3, description="Page number, 30 homes a page.")] = 1,
@@ -367,8 +375,10 @@ def register(core):
                                                                                     "filters would make it read too long.")],
         property_type: Annotated[Literal["house", "flat", "bungalow", "maisonette"] | None, Field(
             description="From the home's Energy Performance Certificate, which does not say detached, semi-detached or terraced.")] = None,
-        min_floor_area_m2: Annotated[int | None, Field(ge=10, le=2000)] = None,
-        max_floor_area_m2: Annotated[int | None, Field(ge=10, le=2000)] = None,
+        min_floor_area_m2: Annotated[int | None, Field(ge=10, le=2000, description="Smallest floor area in square metres, "
+                                                       "from the Energy Performance Certificate; homes without one are left out.")] = None,
+        max_floor_area_m2: Annotated[int | None, Field(ge=10, le=2000, description="Largest floor area in square metres, "
+                                                       "from the Energy Performance Certificate.")] = None,
         tenure: Annotated[Literal["freehold", "leasehold"] | None, Field(
             description="As recorded at the home's last sale, so homes with no recorded sale are left out.")] = None,
         epc_ratings: Annotated[list[Literal["A", "B", "C", "D", "E", "F", "G"]] | None, Field(
@@ -379,8 +389,10 @@ def register(core):
         last_sold_after_year: Annotated[int | None, Field(ge=1995, le=2100, description="Last sold in or after this year.")] = None,
         no_recorded_sale: Annotated[Literal["include", "only", "exclude"] | None, Field(
             description="Homes with no sale on record since 1995 (held longest of all): 'only' those, or 'exclude' them.")] = None,
-        min_last_sale_price_gbp: Annotated[int | None, Field(ge=0, le=1_000_000_000)] = None,
-        max_last_sale_price_gbp: Annotated[int | None, Field(ge=0, le=1_000_000_000)] = None,
+        min_last_sale_price_gbp: Annotated[int | None, Field(ge=0, le=1_000_000_000, description="Lowest price the home last "
+                                                             "sold for, in pounds; homes with no recorded sale are left out.")] = None,
+        max_last_sale_price_gbp: Annotated[int | None, Field(ge=0, le=1_000_000_000, description="Highest price the home last "
+                                                             "sold for, in pounds; homes with no recorded sale are left out.")] = None,
         owner_occupied: Annotated[bool | None, Field(
             description="True: only homes whose Energy Performance Certificate records them as owner-occupied "
                         "(response likelihood Medium), where a letter reaches the owner.")] = None,
@@ -460,8 +472,8 @@ def register(core):
         sold_to: Annotated[str | None, Field(
             max_length=10, pattern=r"^\d{4}(-\d{2}-\d{2})?$",
             description="Latest sale date, 'YYYY-MM-DD', or a year ('2025' means to 31 December 2025).")] = None,
-        min_price_gbp: Annotated[int | None, Field(ge=0, le=1_000_000_000)] = None,
-        max_price_gbp: Annotated[int | None, Field(ge=0, le=1_000_000_000)] = None,
+        min_price_gbp: Annotated[int | None, Field(ge=0, le=1_000_000_000, description="Lowest sale price in pounds.")] = None,
+        max_price_gbp: Annotated[int | None, Field(ge=0, le=1_000_000_000, description="Highest sale price in pounds.")] = None,
         min_floor_area_m2: Annotated[int | None, Field(
             ge=10, le=2000, description="Only sales of homes at least this big. Needs a floor area on an Energy "
                                         "Performance Certificate; with this filter the total is not counted.")] = None,

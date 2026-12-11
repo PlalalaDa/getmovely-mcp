@@ -199,7 +199,11 @@ def register(core):
         estate agent, finding who owns a property or the address behind a listing, how
         often sales fall through, speeding a sale up, best and final offers, stopping
         unwanted letters. Returns the closest guides with a one-paragraph summary and the
-        questions each answers; read_guide gives the full text with its sources."""
+        questions each answers; read_guide gives the full text with its sources.
+
+        Use it for how-to and legal-context questions about buying and selling, not for
+        facts about a home or an area (those are the other tools). When nothing matches
+        closely it says so and lists every guide."""
         guides = await guide_index(ctx)
         if query and query.strip():
             ranked = sorted(((_score(query, g), g) for g in guides), key=lambda x: -x[0])
@@ -230,7 +234,11 @@ def register(core):
         """The full text of one GetMovely guide as Markdown, with the questions it
         answers, the primary sources it cites (GOV.UK, HM Land Registry, the ICO, The
         Property Ombudsman and others) and the date it was last updated. General
-        information, not legal advice. Each guide carries its `url`."""
+        information, not legal advice. Each guide carries its `url`.
+
+        Use it after search_guides has named the guide, to quote or explain it in full;
+        for a summary the search result is enough. An unknown slug fails and points back
+        to search_guides."""
         g = await fetch_guide(slug, ctx)
         return _finish({"slug": g.get("slug"), "title": g.get("title"), "summary": g.get("summary"),
                        "published": g.get("published"), "updated": g.get("updated"),

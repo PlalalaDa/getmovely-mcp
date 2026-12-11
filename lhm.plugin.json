@@ -322,6 +322,7 @@
           },
           "property_type": {
             "default": "T",
+            "description": "One type, held constant: D detached, S semi-detached, T terraced, F flat.",
             "enum": [
               "D",
               "S",
@@ -333,6 +334,7 @@
           },
           "factor": {
             "default": "all",
+            "description": "Which comparison: 'tenure' freehold against leasehold, 'newbuild' new against resale, 'epc' by energy rating, 'size' by floor area band, 'all' every one of them.",
             "enum": [
               "all",
               "tenure",
@@ -459,7 +461,7 @@
     {
       "name": "tenure_check",
       "title": "Freehold or leasehold check",
-      "description": "Whether homes matching an address are freehold or leasehold, from the tenure recorded\non the latest Land Registry sale of each exact address, with that sale's date. Up to 12\ncandidates; null tenure means no recorded sale with a tenure. Matching is by text: when\n`fuzzy` is true or the rows are not the address asked for, use search_addresses, whose\nrows carry `tenure_at_last_sale` for the exact home.",
+      "description": "Whether homes matching an address are freehold or leasehold, from the tenure recorded\non the latest Land Registry sale of each exact address, with that sale's date. Up to 12\ncandidates; null tenure means no recorded sale with a tenure. Matching is by text: when\n`fuzzy` is true or the rows are not the address asked for, use search_addresses, whose\nrows carry `tenure_at_last_sale` for the exact home.\n\nUse it for \"is this flat leasehold\" when only the address is known as text; with an\n`akey` already in hand, get_address answers the same and more. Read-only. No rows\nmeans no recorded sale matched the text: check the postcode or search_addresses.",
       "inputSchema": {
         "properties": {
           "query": {
@@ -668,7 +670,7 @@
     {
       "name": "compare_homes",
       "title": "Compare two to four homes",
-      "description": "Two to four homes side by side, one row each: type and floor area, tenure, last\nsale and its price per square metre, energy rating and modelled running cost, what\nthe street has sold for recently, the district trend, whether it is\nowner-occupied, whether it is listed for sale and its response likelihood (High =\nboth), the nearest supermarket, primary school, station and park, recorded crime\nand air quality. Each row links its own report and the page\nthat opens a letter to its owner. Counts as one address report per home against the\n60 an hour limit.",
+      "description": "Two to four homes side by side, one row each: type and floor area, tenure, last\nsale and its price per square metre, energy rating and modelled running cost, what\nthe street has sold for recently, the district trend, whether it is\nowner-occupied, whether it is listed for sale and its response likelihood (High =\nboth), the nearest supermarket, primary school, station and park, recorded crime\nand air quality. Each row links its own report and the page\nthat opens a letter to its owner. Counts as one address report per home against the\n60 an hour limit.\n\nUse it for \"which of these is the better buy\" once the homes are chosen; for one\nhome use address_report, for areas rather than homes compare_areas, and for many\nhomes' surroundings at once whats_nearby with `akeys`. Each key appears once; a key\nthat is not found comes back as a row with `error`, and the call fails only when\nnone is found.",
       "inputSchema": {
         "properties": {
           "akeys": {
@@ -751,7 +753,7 @@
     {
       "name": "area_overview",
       "title": "Overview of a postcode district or a place",
-      "description": "What homes sell for in one postcode district, for every property type sold\nthere (detached, semi-detached, terraced, flats): the latest whole year's median\nprice per square metre with its quartiles and number of sales, the change since\nthe series began in 2015, and the year in progress against the same months a year\nearlier. `market_now` is the district this month: Rightmove adverts on the market,\nnew in 28 days, the share whose latest change was a price cut, days on the market\nand days until adverts came down (an accepted offer or a withdrawal), by type,\nwith England and Wales alongside; homes getting an energy certificate for a sale\n(the earliest public sign of supply) against a year earlier; and the share of\nsales arranged without open marketing; and the official UK House Price Index of\nthe council the district lies in (the index has no district figure). Given a\nregion, council or town instead,\nit answers for the whole place: for a region or council first the official UK\nHouse Price Index (the average price people quote, its change on a month and a\nyear, by property type, the last 13 months), then per property type the typical\nprice per square metre across its districts, sales, cheapest and dearest district and the change\non a year, with its districts side by side. Use compare_areas to set districts\nagainst each other and price_trends for what tenure, energy rating or size are\nworth within one.",
+      "description": "Prices and the market now in one postcode district, or in a bigger place.\n\nA district: per property type, the latest whole year's median price per m2 with\nquartiles and sales, the change since 2015 and the year so far against a year\nearlier. `market_now`: Rightmove adverts on the market, new in 28 days, the share\nlast cut, days on the market and until adverts came down, with England and Wales\nalongside; sale certificates against a year earlier (the earliest sign of supply);\nthe share sold without open marketing; and the council's official UK House Price\nIndex (the index has no district figure).\n\nA region, council or town: the UK House Price Index first (average price, change\non a month and a year, by type, last 13 months), then per type the typical price\nper m2 across its districts, the cheapest and dearest, and the districts side by side.\n\nUse it for \"what are prices like in BS7\" or \"London property prices\". Use\ncompare_areas to set districts against each other, price_trends for what tenure,\nenergy rating or size are worth within one, price_check for one home. Read-only;\na district with too few sales of a type leaves that type out.",
       "inputSchema": {
         "properties": {
           "outcode": {
@@ -862,7 +864,7 @@
     {
       "name": "search_homes_for_sale",
       "title": "Search homes for sale",
-      "description": "Homes currently advertised for sale in an area of England or Wales, by criteria:\n\"find me a 3-bed under £400k in BS7\", \"flats over 60 m2 in Wimbledon\". Filter by\nasking price, bedrooms, property type and floor area; and, for adverts GetMovely has\nmatched to an exact address, by freehold or leasehold, energy rating and whether the\nowner lives there. Each row has the asking price, bedrooms, type, floor area, price\nper square metre, when it was listed and days on the market, the portal, agent and\nlink to the advert, and for a matched home its address key, response likelihood and\nthe link that opens a letter to its owner. 20 a page; `total` is every advert that\nfits. Adverts are re-read regularly, so a brand-new listing can be missing.",
+      "description": "Homes currently advertised for sale in an area of England or Wales, by criteria:\n\"find me a 3-bed under £400k in BS7\", \"flats over 60 m2 in Wimbledon\". Filter by\nasking price, bedrooms, property type and floor area; and, for adverts GetMovely has\nmatched to an exact address, by freehold or leasehold, energy rating and whether the\nowner lives there. Each row has the asking price, bedrooms, type, floor area, price\nper square metre, when it was listed and days on the market, the portal, agent and\nlink to the advert, and for a matched home its address key, response likelihood and\nthe link that opens a letter to its owner. 20 a page; `total` is every advert that\nfits. Adverts are re-read regularly, so a brand-new listing can be missing.\n\nUse it for criteria a buyer can count. For a home described in words (\"riverside\nflat\", \"needs work\") or tags such as chain free use describe_homes_for_sale; for\nhomes not on the market use find_homes_not_for_sale; for one known address use\nsearch_addresses. An empty answer means no advert fits, not that the area has none:\nloosen a filter.",
       "inputSchema": {
         "properties": {
           "area": {
@@ -914,6 +916,7 @@
               }
             ],
             "default": null,
+            "description": "Fewest bedrooms, as the advert states them; adverts that give no bedroom count are left out.",
             "title": "Min Bedrooms"
           },
           "max_bedrooms": {
@@ -928,6 +931,7 @@
               }
             ],
             "default": null,
+            "description": "Most bedrooms, as the advert states them.",
             "title": "Max Bedrooms"
           },
           "property_type": {
@@ -1147,6 +1151,7 @@
               }
             ],
             "default": null,
+            "description": "Highest asking price in pounds.",
             "title": "Max Price Gbp"
           },
           "min_price_gbp": {
@@ -1161,6 +1166,7 @@
               }
             ],
             "default": null,
+            "description": "Lowest asking price in pounds.",
             "title": "Min Price Gbp"
           },
           "min_bedrooms": {
@@ -1175,6 +1181,7 @@
               }
             ],
             "default": null,
+            "description": "Fewest bedrooms, as the advert states them.",
             "title": "Min Bedrooms"
           },
           "min_floor_area_m2": {
@@ -1189,6 +1196,7 @@
               }
             ],
             "default": null,
+            "description": "Smallest floor area in square metres; adverts with no floor area on record are left out.",
             "title": "Min Floor Area M2"
           },
           "sort": {
@@ -1267,6 +1275,7 @@
               }
             ],
             "default": null,
+            "description": "Smallest floor area in square metres, from the Energy Performance Certificate; homes without one are left out.",
             "title": "Min Floor Area M2"
           },
           "max_floor_area_m2": {
@@ -1281,6 +1290,7 @@
               }
             ],
             "default": null,
+            "description": "Largest floor area in square metres, from the Energy Performance Certificate.",
             "title": "Max Floor Area M2"
           },
           "tenure": {
@@ -1386,6 +1396,7 @@
               }
             ],
             "default": null,
+            "description": "Lowest price the home last sold for, in pounds; homes with no recorded sale are left out.",
             "title": "Min Last Sale Price Gbp"
           },
           "max_last_sale_price_gbp": {
@@ -1400,6 +1411,7 @@
               }
             ],
             "default": null,
+            "description": "Highest price the home last sold for, in pounds; homes with no recorded sale are left out.",
             "title": "Max Last Sale Price Gbp"
           },
           "owner_occupied": {
@@ -1525,6 +1537,7 @@
               }
             ],
             "default": null,
+            "description": "Lowest sale price in pounds.",
             "title": "Min Price Gbp"
           },
           "max_price_gbp": {
@@ -1539,6 +1552,7 @@
               }
             ],
             "default": null,
+            "description": "Highest sale price in pounds.",
             "title": "Max Price Gbp"
           },
           "min_floor_area_m2": {
@@ -1705,7 +1719,7 @@
     {
       "name": "buyers_looking",
       "title": "Buyers looking in an area (the buyer register)",
-      "description": "What buyers have said they would pay for a home in one postcode district: the standing\noffers on GetMovely's buyer register. Each row is one buyer's budget, the kind of home and\nbedrooms they want, their position (cash, chain free and so on), their timing, an optional\nnote and a reference such as B-7KQ2; never a name or a contact detail. Counts come split\ninto offers posted by people and offers posted through AI assistants, and each row says\nwhich. Use it for \"is anyone looking to buy in BS7\", \"what are buyers offering for a house\nhere\", or for an owner wondering whether to sell. A standing offer is not binding: it is\nwhat someone would pay, subject to contract. The register is new, so an empty district\nmeans nobody has posted there yet, not that nobody is looking. Newest 20; the page in `url`\nhas the rest, and is where a person posts one or, as the owner of a home that fits,\nresponds.",
+      "description": "What buyers have said they would pay for a home in one postcode district: the standing\noffers on GetMovely's buyer register. Each row is one buyer's budget, the kind of home and\nbedrooms they want, their position (cash, chain free and so on), their timing, an optional\nnote and a reference such as B-7KQ2; never a name or a contact detail. Counts come split\ninto offers posted by people and offers posted through AI assistants, and each row says\nwhich. Use it for \"is anyone looking to buy in BS7\", \"what are buyers offering for a house\nhere\", or for an owner wondering whether to sell. A standing offer is not binding: it is\nwhat someone would pay, subject to contract. The register is new, so an empty district\nmeans nobody has posted there yet, not that nobody is looking. Newest 20; the page in `url`\nhas the rest, and is where a person posts one or, as the owner of a home that fits,\nresponds.\n\nRead-only: it lists offers and posts none. `area` must be one postcode district; a\ntown or city is refused, so ask per district. For how many people are asking about\nan area use buyer_demand; for prices there use area_overview.",
       "inputSchema": {
         "properties": {
           "area": {
@@ -1777,7 +1791,7 @@
     {
       "name": "search_guides",
       "title": "Search the guides",
-      "description": "GetMovely's plain-English guides to buying and selling homes in England and\nWales: contacting an owner directly and the law on it, buying or selling without an\nestate agent, finding who owns a property or the address behind a listing, how\noften sales fall through, speeding a sale up, best and final offers, stopping\nunwanted letters. Returns the closest guides with a one-paragraph summary and the\nquestions each answers; read_guide gives the full text with its sources.",
+      "description": "GetMovely's plain-English guides to buying and selling homes in England and\nWales: contacting an owner directly and the law on it, buying or selling without an\nestate agent, finding who owns a property or the address behind a listing, how\noften sales fall through, speeding a sale up, best and final offers, stopping\nunwanted letters. Returns the closest guides with a one-paragraph summary and the\nquestions each answers; read_guide gives the full text with its sources.\n\nUse it for how-to and legal-context questions about buying and selling, not for\nfacts about a home or an area (those are the other tools). When nothing matches\nclosely it says so and lists every guide.",
       "inputSchema": {
         "properties": {
           "query": {
@@ -1808,7 +1822,7 @@
     {
       "name": "read_guide",
       "title": "Read a guide",
-      "description": "The full text of one GetMovely guide as Markdown, with the questions it\nanswers, the primary sources it cites (GOV.UK, HM Land Registry, the ICO, The\nProperty Ombudsman and others) and the date it was last updated. General\ninformation, not legal advice. Each guide carries its `url`.",
+      "description": "The full text of one GetMovely guide as Markdown, with the questions it\nanswers, the primary sources it cites (GOV.UK, HM Land Registry, the ICO, The\nProperty Ombudsman and others) and the date it was last updated. General\ninformation, not legal advice. Each guide carries its `url`.\n\nUse it after search_guides has named the guide, to quote or explain it in full;\nfor a summary the search result is enough. An unknown slug fails and points back\nto search_guides.",
       "inputSchema": {
         "properties": {
           "slug": {
@@ -1834,5 +1848,5 @@
       }
     }
   ],
-  "version": "0.7.8"
+  "version": "0.7.9"
 }

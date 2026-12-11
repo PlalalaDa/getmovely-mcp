@@ -104,7 +104,7 @@ BACKEND = os.environ.get("GM_MCP_BACKEND", "http://localhost:8091").rstrip("/")
 PUBLIC = "https://getmovely.co.uk"
 MCP_URL = f"{PUBLIC}/mcp"
 PORT = int(os.environ.get("GM_MCP_PORT", "8096"))
-VERSION = "0.7.8"
+VERSION = "0.7.9"
 CALL_LOG = os.environ.get("GM_MCP_CALL_LOG", os.path.join(HERE, "mcp_calls.log"))
 # Our own clients (the test suite, the maintainer's own assistant, the perf
 # sampler) mark themselves with an X-GM-Probe header. The value is forwarded to
@@ -1584,8 +1584,11 @@ async def street_price_per_m2(akey: AKey, ctx: Context = None) -> dict:
 async def price_trends(
     outcode: Annotated[str, Field(min_length=2, max_length=8,
                                   description="Postcode district (outcode) such as 'SW19', 'BS7', 'M6'. A full postcode is accepted; only the district is used.")],
-    property_type: Literal["D", "S", "T", "F"] = "T",
-    factor: Literal["all", "tenure", "newbuild", "epc", "size"] = "all",
+    property_type: Annotated[Literal["D", "S", "T", "F"], Field(
+        description="One type, held constant: D detached, S semi-detached, T terraced, F flat.")] = "T",
+    factor: Annotated[Literal["all", "tenure", "newbuild", "epc", "size"], Field(
+        description="Which comparison: 'tenure' freehold against leasehold, 'newbuild' new against resale, "
+                    "'epc' by energy rating, 'size' by floor area band, 'all' every one of them.")] = "all",
     ctx: Context = None,
 ) -> dict:
     """What freehold or leasehold, new build or resale, energy rating and floor area are
@@ -1677,7 +1680,11 @@ async def tenure_check(
     on the latest Land Registry sale of each exact address, with that sale's date. Up to 12
     candidates; null tenure means no recorded sale with a tenure. Matching is by text: when
     `fuzzy` is true or the rows are not the address asked for, use search_addresses, whose
-    rows carry `tenure_at_last_sale` for the exact home."""
+    rows carry `tenure_at_last_sale` for the exact home.
+
+    Use it for "is this flat leasehold" when only the address is known as text; with an
+    `akey` already in hand, get_address answers the same and more. Read-only. No rows
+    means no recorded sale matched the text: check the postcode or search_addresses."""
     data = await _get("/api/tenure", {"q": query}, ctx)
     if data.get("need_query"):
         raise ToolFailure("Give at least three characters of an address.")

@@ -73,7 +73,11 @@ def register(core):
         what someone would pay, subject to contract. The register is new, so an empty district
         means nobody has posted there yet, not that nobody is looking. Newest 20; the page in `url`
         has the rest, and is where a person posts one or, as the owner of a home that fits,
-        responds."""
+        responds.
+
+        Read-only: it lists offers and posts none. `area` must be one postcode district; a
+        town or city is refused, so ask per district. For how many people are asking about
+        an area use buyer_demand; for prices there use area_overview."""
         m = OUTCODE_RX.match(area.strip().upper())
         if not m:
             raise ToolFailure("GetMovely MCP: `area` is a postcode district, the first half of a postcode, "
