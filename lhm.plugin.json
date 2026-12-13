@@ -864,7 +864,7 @@
     {
       "name": "search_homes_for_sale",
       "title": "Search homes for sale",
-      "description": "Homes currently advertised for sale in an area of England or Wales, by criteria:\n\"find me a 3-bed under £400k in BS7\", \"flats over 60 m2 in Wimbledon\". Filter by\nasking price, bedrooms, property type and floor area; and, for adverts GetMovely has\nmatched to an exact address, by freehold or leasehold, energy rating and whether the\nowner lives there. Each row has the asking price, bedrooms, type, floor area, price\nper square metre, when it was listed and days on the market, the portal, agent and\nlink to the advert, and for a matched home its address key, response likelihood and\nthe link that opens a letter to its owner. 20 a page; `total` is every advert that\nfits. Adverts are re-read regularly, so a brand-new listing can be missing.\n\nUse it for criteria a buyer can count. For a home described in words (\"riverside\nflat\", \"needs work\") or tags such as chain free use describe_homes_for_sale; for\nhomes not on the market use find_homes_not_for_sale; for one known address use\nsearch_addresses. An empty answer means no advert fits, not that the area has none:\nloosen a filter.",
+      "description": "Homes currently advertised for sale in an area of England or Wales, by criteria:\n\"find me a 3-bed under £400k in BS7\", \"flats over 60 m2 in Wimbledon\". Filter by\nasking price, bedrooms, property type and floor area; and, for adverts GetMovely has\nmatched to an exact address, by freehold or leasehold, energy rating and whether the\nowner lives there. Each row has the asking price, bedrooms, type, floor area, price\nper square metre, when it was listed and days on the market, the portal, agent and\nlink to the advert, and for a matched home its address key, response likelihood and\nthe link that opens a letter to its owner. 20 a page; `total` is every advert that\nfits. Adverts are re-read regularly, so a brand-new listing can be missing.\n`changed_since` keeps only what is new or re-priced since a date.\n\nUse it for criteria a buyer can count. For a home described in words (\"riverside\nflat\", \"needs work\") or tags such as chain free use describe_homes_for_sale; for\nhomes not on the market use find_homes_not_for_sale; for one known address use\nsearch_addresses. An empty answer means no advert fits, not that the area has none:\nloosen a filter.",
       "inputSchema": {
         "properties": {
           "area": {
@@ -1038,6 +1038,21 @@
             ],
             "title": "Sort",
             "type": "string"
+          },
+          "changed_since": {
+            "anyOf": [
+              {
+                "maxLength": 10,
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "'YYYY-MM-DD', within the last 90 days: only adverts that came on the market on or after this date, or whose asking price has changed since it; each row then says which in `since`. Use it to see what changed since the last look at the same area.",
+            "title": "Changed Since"
           },
           "page": {
             "default": 1,
@@ -1848,5 +1863,5 @@
       }
     }
   ],
-  "version": "0.7.9"
+  "version": "0.7.10"
 }

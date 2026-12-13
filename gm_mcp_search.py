@@ -160,8 +160,27 @@ def register(core):
         return {k: v for k, v in {
             "asked": a.get("asked"), "place": a.get("place"), "districts_n": a.get("districts_n"),
             "postcode_districts": a.get("postcode_districts"),
-            "street": a.get("street"), "postcode": a.get("postcode"),
+            "street": a.get("street"), "building": a.get("building"),
+            "street_not_found": a.get("street_not_found"), "postcode": a.get("postcode"),
             "postcode_sector": a.get("postcode_sector")}.items() if v}
+
+    def reading_notes(data: dict) -> list:
+        """What the search did with words it could not read as a street
+        (home_search.second_reading): said, so a widened answer is never
+        passed on as the answer to the street that was asked."""
+        a = data.get("area") or {}
+        if a.get("building"):
+            return [f"'{a['building']}' is not a street there; it was read as a house or building name, "
+                    "and the rows are the homes whose address starts with it."]
+        if a.get("street_not_found") and a.get("street"):
+            return [f"No street or building called '{a['street_not_found']}' was found in that place, which is "
+                    "why there are no rows: the empty answer is about that name, not about the place. Check "
+                    "the spelling, give the street the building stands on, or ask for the place alone."]
+        if a.get("street_not_found"):
+            return [f"No street or building called '{a['street_not_found']}' was found there, so that part of "
+                    "the area was dropped: the rows cover the whole postcode or sector in `area`, not that "
+                    "street. Check the spelling, or give the street the building stands on."]
+        return []
 
     # ------------------------------------------------------------ for sale
     @mcp.tool(title="Search homes for sale", annotations=READ)
@@ -186,6 +205,11 @@ def register(core):
                         "(response likelihood High). Only adverts matched to an exact address.")] = None,
         sort: Annotated[Literal["newest", "price_asc", "price_desc", "price_per_m2", "largest"], Field(
             description="'newest' advert first (default), by asking price, by asking price per square metre (lowest first), or largest first.")] = "newest",
+        changed_since: Annotated[str | None, Field(
+            max_length=10, pattern=r"^\d{4}-\d{2}-\d{2}$",
+            description="'YYYY-MM-DD', within the last 90 days: only adverts that came on the market on or "
+                        "after this date, or whose asking price has changed since it; each row then says "
+                        "which in `since`. Use it to see what changed since the last look at the same area.")] = None,
         page: Annotated[int, Field(ge=1, le=50, description=PAGE_DESC)] = 1,
         ctx: Context = None,
     ) -> dict:
@@ -198,6 +222,7 @@ def register(core):
         link to the advert, and for a matched home its address key, response likelihood and
         the link that opens a letter to its owner. 20 a page; `total` is every advert that
         fits. Adverts are re-read regularly, so a brand-new listing can be missing.
+        `changed_since` keeps only what is new or re-priced since a date.
 
         Use it for criteria a buyer can count. For a home described in words ("riverside
         flat", "needs work") or tags such as chain free use describe_homes_for_sale; for
@@ -210,7 +235,7 @@ def register(core):
             "min_sqm": min_floor_area_m2, "tenure": tenure,
             "epc": ",".join(epc_ratings) if epc_ratings else None,
             "owner_occupied": "1" if owner_occupied else None,
-            "sort": sort, "limit": PER_PAGE, "offset": offset(page)}, ctx)
+            "sort": sort, "changed_since": changed_since, "limit": PER_PAGE, "offset": offset(page)}, ctx)
         rows, named = [], False
         for r in data.get("rows") or []:
             advert = core._advert(r)
@@ -222,6 +247,8 @@ def register(core):
                    "asking_price_per_m2": r.get("price_per_m2"),
                    "listed_date": r.get("listed_date"), "days_on_market": r.get("days_on_market"),
                    "advert": advert, "matched_to_address": bool(r.get("akey"))}
+            if r.get("since"):
+                row["since"] = r["since"]
             if r.get("akey"):
                 row.update(home_bits(r))
                 row.update({"energy_rating": r.get("epc_rating"),
@@ -239,6 +266,12 @@ def register(core):
             notes.insert(0, "The tenure, energy rating, owner-occupied and full-postcode filters only reach "
                             "adverts matched to an exact address (about 4 in 10), so homes that fit can be "
                             "missing from this list. Run the search without them to see every advert.")
+        if changed_since:
+            notes.insert(0, f"Only adverts new or re-priced since {changed_since}. `since.change` is 'new' "
+                            "(came on the market on or after that date: the portal's own date, or the day "
+                            "GetMovely first read the advert where the portal gives none) or 'price_cut' / "
+                            "'price_rise' with `asking_price_before`, the asking price GetMovely last saw "
+                            "before that date. An advert that has come down is not listed.")
         if data.get("total") is None and tenure:
             notes.append("With a tenure filter the total is not counted; `more` says whether another page exists.")
         return _ok(area=area_bits(data), total=data.get("total"), matched_to_address=data.get("matched_to_address"),
@@ -445,8 +478,9 @@ def register(core):
         elif data.get("total") is None and (data.get("area") or {}).get("wide"):
             notes.append("Across a city the homes are not counted; `more` says whether another page exists. "
                          "Name one postcode district for a total.")
+        notes = reading_notes(data) + notes
         a = data.get("area") or {}
-        q_text = " ".join(x for x in [a.get("street"), a.get("postcode") or a.get("postcode_sector")
+        q_text = " ".join(x for x in [a.get("street") or a.get("building"), a.get("postcode") or a.get("postcode_sector")
                                      or (a.get("postcode_districts") or [""])[0]] if x) or area
         return _ok(area=area_bits(data), total=data.get("total"), page=page, per_page=PER_PAGE,
                    more=bool(data.get("more")), sort=data.get("sort"), rows=rows, notes=notes,
@@ -511,6 +545,7 @@ def register(core):
                  "Sales reach the register two weeks to two months after completion."]
         if data.get("total") is None and min_floor_area_m2:
             notes.append("With a floor area filter the total is not counted; `more` says whether another page exists.")
+        notes = reading_notes(data) + notes
         a = data.get("area") or {}
         ocs = a.get("postcode_districts") or []
         url = f"{PUBLIC}/?q={core._q(area)}"

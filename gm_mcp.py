@@ -104,7 +104,11 @@ BACKEND = os.environ.get("GM_MCP_BACKEND", "http://localhost:8091").rstrip("/")
 PUBLIC = "https://getmovely.co.uk"
 MCP_URL = f"{PUBLIC}/mcp"
 PORT = int(os.environ.get("GM_MCP_PORT", "8096"))
-VERSION = "0.7.9"
+# Connections (or requests in flight) uvicorn serves at once; above it every new
+# request gets a 503 instead of the process running out of descriptors (GM-216).
+# Why 200: README.md "Run and operate".
+LIMIT_CONCURRENCY = int(os.environ.get("GM_MCP_LIMIT_CONCURRENCY", "200"))
+VERSION = "0.7.10"
 CALL_LOG = os.environ.get("GM_MCP_CALL_LOG", os.path.join(HERE, "mcp_calls.log"))
 # Our own clients (the test suite, the maintainer's own assistant, the perf
 # sampler) mark themselves with an X-GM-Probe header. The value is forwarded to
@@ -807,7 +811,7 @@ _ARG_AREAS = {"area", "outcode", "outcodes", "district"}
 # Closed vocabularies and validated shapes (a Literal, a date, a slug, a
 # 'price:year' pair): stored when they look like one, otherwise length only.
 _ARG_TOKENS = {"property_type", "tenure", "sort", "factor", "match", "country", "buyer",
-               "response_likelihood", "no_recorded_sale", "closest", "sold_from", "sold_to",
+               "response_likelihood", "no_recorded_sale", "closest", "sold_from", "sold_to", "changed_since",
                "new_build", "slug", "signals", "epc_ratings", "sale_pairs", "sales"}
 # (tool, parameter) whose text the website already records as `q`: /api/addresses,
 # /api/tenure, /api/built (track() in the website's code) and /api/listings/search.
@@ -1878,7 +1882,18 @@ code{{padding:.1em .3em}} pre{{padding:.8rem;overflow:auto}}
 table{{border-collapse:collapse;width:100%}} td{{border-top:1px solid #e3e0da;padding:.45rem .3rem;vertical-align:top}}
 td:first-child{{white-space:nowrap;padding-right:.9rem}}
 .muted{{color:#5b5b5b}} a{{color:#8a3b2b}}
+/* A phone: long commands and URLs break instead of pushing the page 900px wide,
+   and each two-column row stacks (name above, text below). */
+code{{overflow-wrap:anywhere}}
+@media (max-width:640px){{
+  body{{margin:1rem auto}}
+  table,tbody,tr,td{{display:block}}
+  tr{{border-top:1px solid #e3e0da;padding:.45rem 0}}
+  td{{border-top:0;padding:.1rem 0}}
+  td:first-child{{white-space:normal;padding-right:0;font-weight:600}}
+}}
 </style></head><body>
+<!--email_off-->
 <p><a href="{PUBLIC}/">GetMovely</a> &rsaquo; For AI assistants</p>
 <h1>UK sold house prices and property data for AI assistants: the GetMovely MCP server</h1>
 <p>GetMovely runs a free <abbr title="Model Context Protocol">MCP</abbr> server at
@@ -1970,6 +1985,7 @@ and send. No account, no key.
 </ul>
 <p class="muted">GetMovely is independent and is not affiliated with Rightmove, Zoopla or OnTheMarket. Protocol 2026-07-28 and earlier. Problems or ideas: <a href="{PUBLIC}/contact">contact us</a>.
 <a href="{PUBLIC}/privacy">Privacy</a> &middot; <a href="{PUBLIC}/terms">Terms</a> &middot; <a href="/mcp/health">Status</a></p>
+<!--/email_off-->
 </body></html>"""
 
 
@@ -2241,8 +2257,32 @@ def _load_extensions(core) -> None:
 _load_extensions(sys.modules[__name__])
 
 
+# GM-216. The MCP endpoint offers no GET stream. In stateless mode nothing is
+# ever written on one, and the SDK's legacy path held each open until the client
+# went away: one descriptor per stream (145 held by this process at 08:00 on
+# 2026-12-12; 152 "Too many open files" in November). The Streamable HTTP spec
+# lets a server decline the stream with 405, and clients carry on without it
+# (the TypeScript SDK returns quietly on a 405, the Python SDK never asks in
+# stateless mode, and the SDK's modern path already answers 405).
+NO_STREAM = json.dumps({"jsonrpc": "2.0", "id": None, "error": {
+    "code": -32600, "message": "Method Not Allowed: this server offers no GET stream; send JSON-RPC with POST"}})
+
+
+async def refuse_stream(scope, receive, send, headers: dict) -> None:
+    """405 with Allow: POST for a GET or HEAD on the MCP endpoint that is not
+    a browser asking for the page, with one line in the process log saying who
+    asked, so a client that depended on the stream can be found."""
+    log.info("%s %s refused, no GET stream (405): ua=%r accept=%r version=%r probe=%r",
+             datetime.now().strftime("%Y-%m-%dT%H:%M:%S"), scope["method"], headers.get("user-agent", "")[:120],
+             headers.get("accept", "")[:80], headers.get("mcp-protocol-version", "")[:20],
+             headers.get("x-gm-probe", "")[:40])
+    await Response(NO_STREAM, status_code=405, media_type="application/json",
+                   headers={"Allow": "POST", "Cache-Control": "no-store"})(scope, receive, send)
+
+
 class HumanPage:
-    """Serve the HTML page to a browser on GET /mcp; pass everything else to
+    """Serve the HTML page to a browser on GET /mcp and answer any other GET or
+    HEAD there with 405 (no GET stream, see NO_STREAM); pass everything else to
     the MCP transport. A browser sends Accept: text/html and no MCP headers; an
     MCP client's GET asks for text/event-stream."""
 
@@ -2267,6 +2307,8 @@ class HumanPage:
                                              "Referrer-Policy": "strict-origin-when-cross-origin"})
                 await resp(scope, receive, send)
                 return
+            await refuse_stream(scope, receive, send, headers)
+            return
         await self.app(scope, receive, send)
 
 
@@ -2375,7 +2417,10 @@ app = HumanPage(RpcLog(Starlette(routes=[Mount("/", app=mcp_app)], lifespan=life
 
 if __name__ == "__main__":
     import uvicorn
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
-    log.info("GetMovely MCP %s on 127.0.0.1:%s, backend %s", VERSION, PORT, BACKEND)
+    # force=True: the MCP SDK configures logging when it is imported, which made
+    # this call a no-op and left /tmp/gm_mcp.log without a single timestamp (GM-124)
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s", force=True)
+    log.info("GetMovely MCP %s on 127.0.0.1:%s, backend %s, at most %s connections",
+             VERSION, PORT, BACKEND, LIMIT_CONCURRENCY)
     uvicorn.run(app, host="127.0.0.1", port=PORT, proxy_headers=True, forwarded_allow_ips="*",
-                log_level="info", access_log=False)
+                log_level="info", access_log=False, limit_concurrency=LIMIT_CONCURRENCY)

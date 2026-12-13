@@ -68,7 +68,12 @@ def register(core):
         change = ({"from_gbp": g.get("from_price"), "from_year": g.get("from_yr"),
                    "to_gbp": g.get("to_price"), "to_year": g.get("to_yr"),
                    "gbp": g.get("delta"), "pct": g.get("pct")} if g else None)
-        method = _join(sold.get("note"),
+        # With no sale on record the report explains why a sale can be missing
+        # (detail.lines, GM-198); the same sentences ride here, so an assistant
+        # does not have to guess at "no sales".
+        why_none = [l.get("text") for l in sold.get("lines") or []
+                    if l.get("label") == "Why that happens"] if not sales else []
+        method = _join(sold.get("note"), *why_none,
                        "Price per square metre divides each sale by the floor area on the home's "
                        "current certificate, so an extension built since a sale reads as a low "
                        "figure for that sale." if floor and sales else
