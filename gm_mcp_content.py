@@ -294,9 +294,9 @@ def register(core):
         return (f"Help me judge {about} for this home: {address}\n\n"
                 "Use search_addresses to find the home, then price_check"
                 + (" with that price" if price.strip() else "") + ", and street_price_per_m2 for the "
-                "individual sales nearby. Tell me: the price per square metre, where it sits against "
+                "street's own figure and the sales behind it. Tell me: the price per square metre, where it sits against "
                 "the district's median and quartiles for the same type of home, how it compares with "
-                "the street's recent sales and with the home's own last sale moved by the district's "
+                "the street's median for that type and with the home's own last sale moved by the district's "
                 "change, and what would explain a gap (size of the sample, an outlier sale, a home "
                 "extended since its certificate, the mix of homes sold). Give a range, not a single "
                 "number, and repeat the caveats the tool returns. " + LINKS)

@@ -117,6 +117,16 @@ def market_now(mn: dict | None, pt: str | None = None) -> dict | None:
     for k in ("relisted_within_30_days", "asking_against_sold"):
         if mn.get(k):
             out[k] = mn[k]
+    ask = mn.get("asking_per_m2")
+    if ask:
+        # GM-252: what the adverts ask per m2 now, by type and bedrooms
+        bt, nat = ask.get("by_type") or {}, ask.get("england_and_wales") or {}
+        keep = [pt] if pt else list(bt)
+        out["asking_per_m2"] = {
+            "by_type": [{"property_type": PT_LABEL.get(k, k), **bt[k]} for k in keep if bt.get(k)],
+            "england_and_wales": [{"property_type": PT_LABEL.get(k, k), **(nat[k].get("all_sizes") or {})}
+                                  for k in keep if nat.get(k) and nat[k].get("all_sizes")],
+            "note": ask.get("note")}
     out["method"] = " ".join(x for x in (mn.get("note"), (sc or {}).get("note")) if x)
     if mn.get("study_url"):
         out["study"] = f"{core_public()}{mn['study_url']}"

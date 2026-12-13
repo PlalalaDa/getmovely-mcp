@@ -108,7 +108,7 @@ PORT = int(os.environ.get("GM_MCP_PORT", "8096"))
 # request gets a 503 instead of the process running out of descriptors (GM-216).
 # Why 200: README.md "Run and operate".
 LIMIT_CONCURRENCY = int(os.environ.get("GM_MCP_LIMIT_CONCURRENCY", "200"))
-VERSION = "0.7.10"
+VERSION = "0.8.0"
 CALL_LOG = os.environ.get("GM_MCP_CALL_LOG", os.path.join(HERE, "mcp_calls.log"))
 # Our own clients (the test suite, the maintainer's own assistant, the perf
 # sampler) mark themselves with an X-GM-Probe header. The value is forwarded to
@@ -359,8 +359,15 @@ def _nearby_url(akey: str, radius_m: int, label: str | None = None) -> str:
             + f"&r={radius_m}")
 
 
+SECTOR_RE = re.compile(r"^[A-Z]{1,2}[0-9][A-Z0-9]? [0-9]$")
+
+
 def _trends_url(outcode: str, pt: str = "T", factor: str = "all") -> str:
-    return f"{PUBLIC}/tools/price-trends?oc={_q(outcode.split(' ')[0].upper())}&pt={pt}&factor={factor}"
+    """The price trends tool on one district, or on a postcode sector ('SW19 8')
+    when that is what was asked: a full postcode still means its district."""
+    oc = re.sub(r"\s+", " ", (outcode or "").strip().upper())
+    oc = oc if SECTOR_RE.fullmatch(oc) else oc.split(" ")[0]
+    return f"{PUBLIC}/tools/price-trends?oc={_q(oc)}&pt={pt}&factor={factor}"
 
 
 AREA_OCS_TTL = 3600
@@ -1523,8 +1530,9 @@ async def address_report(akey: AKey, ctx: Context = None) -> dict:
     (High = listed for sale and owner-occupied). `tiles` is the nine-part report the
     website shows: sold-price
     history, building type and size (and which floor a flat is on, where its certificate
-    says), energy rating with costs and improvements, local
-    market (price per m2 nearby), area price trend, market history (asking price, time on
+    says), energy rating with costs and improvements, street
+    prices (the street's median per m2 for its type, with the sales and the adverts
+    on the street), area price trend, market history (asking price, time on
     the market, the agent and the link to the advert when it is for sale), nearby
     essentials, recorded crime and air quality. `contact_owner_url` opens a letter to its
     owner. About 15 KB: use get_address, sale_history, energy_performance or price_check
@@ -1563,50 +1571,152 @@ async def address_report(akey: AKey, ctx: Context = None) -> dict:
     return _ok(**data, sources=[SRC_HMLR, SRC_EPC, SRC_OS, SRC_POI, SRC_CRIME_AIR])
 
 
-@mcp.tool(title="Street price per square metre", annotations=READ)
-@logged("street_price_per_m2")
-async def street_price_per_m2(akey: AKey, ctx: Context = None) -> dict:
-    """Recent Land Registry sales near one home with their EPC floor area, as pounds per
-    square metre and per square foot by year. Scope is the home's own postcode when it has
-    enough sized sales, otherwise the whole street; `scope` says which. Market-value
-    (category A) sales only.
+StreetBy = Literal["year", "epc", "tenure", "newbuild", "size", "age", "rooms", "floor", "gas"]
 
-    Use it for "what do homes on this street go for per square metre". To judge one
-    price or an asking price use price_check, which sets the street beside the district;
-    for a list of the sales themselves use recent_sales with the street as `area`; for a
-    whole district use area_overview. Takes an `akey` from search_addresses or any row
-    another tool returned. A street with no sale that has a floor area on record returns
-    an empty `years`; that means too little evidence, not a price of zero."""
-    data = await _get("/api/street-ppsm", {"akey": akey}, ctx)
-    data["url"] = _home_url(akey)
+
+@mcp.tool(title="Street prices per square metre", annotations=READ)
+@logged("street_price_per_m2")
+async def street_price_per_m2(
+    akey: Annotated[AKey | None, Field(description="A home on the street, from search_addresses or any row another tool "
+                                                    "returned; its own property type is held still. Give this or `street`.")] = None,
+    street: Annotated[str | None, Field(min_length=2, max_length=80,
+                                        description="A street name, such as 'Durnsford Road'. Give `area` with it.")] = None,
+    area: Annotated[str | None, Field(min_length=2, max_length=40,
+                                      description="Where the street is: its postcode district ('SW19'), a postcode on it "
+                                                  "('SW19 8DD') or its town ('Wimbledon'). Street names repeat across "
+                                                  "the country.")] = None,
+    property_type: Annotated[Literal["D", "S", "T", "F"] | None, Field(
+        description="The type held still: D detached, S semi-detached, T terraced, F flat. Leave out to take the "
+                    "home's own type (with `akey`), else the type the street has sold most.")] = None,
+    by: Annotated[StreetBy, Field(
+        description="'year' (default): the street's figure period by period. Or one factor, pooled over the whole "
+                    "years since 2015: 'epc' energy rating, 'tenure' freehold or leasehold, 'newbuild', 'size' floor "
+                    "area band, 'age' construction era, 'rooms' habitable rooms, 'floor' which floor a flat is on, "
+                    "'gas' mains gas or not.")] = "year",
+    from_year: Annotated[int | None, Field(ge=2015, le=2100, description="Only sales in or after this year.")] = None,
+    to_year: Annotated[int | None, Field(ge=2015, le=2100, description="Only sales in or before this year.")] = None,
+    epc_ratings: Annotated[list[Literal["A", "B", "C", "D", "E", "F", "G"]] | None, Field(
+        max_length=7, description="Only homes whose certificate has one of these ratings, e.g. ['A','B','C'].")] = None,
+    tenure: Annotated[Literal["freehold", "leasehold"] | None, Field(
+        description="Only sales recorded with this tenure.")] = None,
+    new_build: Annotated[Literal["only", "exclude"] | None, Field(
+        description="Only new-build sales, or leave them out.")] = None,
+    ctx: Context = None,
+) -> dict:
+    """What homes on one street sell for per square metre: the median price per m2 of
+    one property type on the street, period by period (year by year where the street
+    sells 5 or more a year, else three-year spans; the year so far is marked), with
+    the same figure for its postcode sector and its district beside every period, the
+    street's other property types, and with `by` one factor broken down (energy
+    rating, tenure, new build, floor area, construction era, rooms, the floor of a
+    flat, mains gas) street beside district. Filters narrow the sales at every level
+    alike. Also the homes advertised on the street now, each with its asking price per
+    m2 set against the street's figure for its type.
+
+    The same method as price_trends and area_overview, over the same sales: HM Land
+    Registry market sales since 2015 and each home's certificate floor area (25 to 400
+    m2). A street figure needs 5 sales with a floor area and its quartiles 10; a
+    sector or district figure 15. Under 5 there is no figure: `sales` lists the sales
+    themselves, which is the evidence there is, not a price of zero.
+
+    Use it for "what do flats on this street sell for per square metre", "is this
+    street dearer than the district", "what are EPC C houses on X worth". Give the
+    `akey` of a home on the street (from search_addresses or any row another tool
+    returned) or the street with its `area`. For one price against the street and
+    district use price_check; for a district alone, area_overview or price_trends
+    (which also takes a postcode sector, 'SW19 8'). When the street name is in several
+    places the answer lists them as `streets`: ask again with one of their `area`s."""
+    if not akey and not street:
+        raise ToolFailure("Give the akey of a home on the street, or the street with its area "
+                          "(a postcode district such as 'SW19', a postcode or a town).")
+    params = {"by": by}
+    if akey:
+        params["akey"] = akey
+    else:
+        params.update(street=street, area=area or "")
+    if property_type:
+        params["pt"] = property_type
+    if from_year:
+        params["from"] = from_year
+    if to_year:
+        params["to"] = to_year
+    if epc_ratings:
+        params["epc"] = ",".join(epc_ratings)
+    if tenure:
+        params["tenure"] = "F" if tenure == "freehold" else "L"
+    if new_build:
+        params["newbuild"] = "Y" if new_build == "only" else "N"
+    # 200 is soft too: a street name in several places is an answer (ok false,
+    # ambiguous, with the places), not a failure
+    data = await _get("/api/street-prices", params, ctx, soft=(200, 400, 404))
+    if data.get("ambiguous"):
+        return _ok(found=False, streets=[{k: c.get(k) for k in ("street", "outcode", "county", "homes")}
+                                         | {"ask_with": {"street": c.get("street"), "area": c.get("outcode")}}
+                                         for c in data.get("choices") or []],
+                   choose=f"{street} is a street name in {len(data.get('choices') or [])} places. "
+                          "Ask again with the area of the one you mean.",
+                   url=f"{PUBLIC}/tools/price-trends")
+    if data.get("ok") is False:
+        near = data.get("near") or []
+        raise ToolFailure(f"{data.get('error', 'no answer')}" + (f": {data.get('not_found')}" if data.get("not_found") else "")
+                          + (f". Streets with a similar name: {', '.join(near)}." if near else ".")
+                          + " search_addresses finds a street's exact name and district.")
+    shown = (data.get("sales") or {})
+    if data.get("now") and shown.get("shown"):
+        # a figure stands: the newest ten sales are enough to see what it rests on
+        more = len(shown["shown"]) - 10
+        if more > 0:
+            shown["shown"] = shown["shown"][:10]
+            shown["more"] = (shown.get("more") or 0) + more
+    ad = data.get("adverts") or {}
+    if ad.get("shown") and len(ad["shown"]) > 10:
+        ad["more"] = (ad.get("more") or 0) + len(ad["shown"]) - 10
+        ad["shown"] = ad["shown"][:10]
+    for a in ad.get("shown") or []:
+        if a.get("akey"):
+            a["url"] = _home_url(a["akey"], a.get("address"))
+    for r in shown.get("shown") or []:
+        if r.get("akey"):
+            r["url"] = _home_url(r["akey"], r.get("addr"))
+    data["url"] = f"{PUBLIC}{data.get('tool_url') or '/tools/price-trends'}"
+    data.pop("tool_url", None)
+    if akey:
+        data["home_url"] = _home_url(akey)
     data["study_url"] = f"{PUBLIC}/research/price-per-square-metre"
-    return _ok(**data, sources=[SRC_HMLR, SRC_EPC])
+    data.pop("ok", None)
+    return _ok(**data)
 
 
 @mcp.tool(title="Price trends by factor", annotations=READ)
 @logged("price_trends")
 async def price_trends(
     outcode: Annotated[str, Field(min_length=2, max_length=8,
-                                  description="Postcode district (outcode) such as 'SW19', 'BS7', 'M6'. A full postcode is accepted; only the district is used.")],
+                                  description="Postcode district (outcode) such as 'SW19', 'BS7', 'M6', or a postcode "
+                                              "sector such as 'SW19 8' (the district and the first figure of the "
+                                              "second half). A full postcode is accepted; only its district is used.")],
     property_type: Annotated[Literal["D", "S", "T", "F"], Field(
         description="One type, held constant: D detached, S semi-detached, T terraced, F flat.")] = "T",
-    factor: Annotated[Literal["all", "tenure", "newbuild", "epc", "size"], Field(
+    factor: Annotated[Literal["all", "tenure", "newbuild", "epc", "size", "age", "rooms", "floor", "gas"], Field(
         description="Which comparison: 'tenure' freehold against leasehold, 'newbuild' new against resale, "
-                    "'epc' by energy rating, 'size' by floor area band, 'all' every one of them.")] = "all",
+                    "'epc' by energy rating, 'size' by floor area band, 'age' by construction era, 'rooms' by "
+                    "habitable rooms, 'floor' which floor a flat is on (flats only), 'gas' mains gas or not, "
+                    "'all' no split.")] = "all",
     ctx: Context = None,
 ) -> dict:
-    """What freehold or leasehold, new build or resale, energy rating and floor area are
-    worth per square metre in one postcode district, for one property type (D detached,
-    S semi-detached, T terraced, F flat), by whole calendar year, against the national
-    picture. Property type is always held constant because it is the confounder that
-    makes the naive comparison lie. Every figure is a median of at least a minimum
-    number of sales; no per-address data. For a plain summary of a district across all
-    its property types use area_overview.
+    """What freehold or leasehold, new build or resale, energy rating, floor area,
+    construction era, the number of rooms, the floor of a flat and mains gas are worth
+    per square metre in one postcode district or postcode sector, for one property type
+    (D detached, S semi-detached, T terraced, F flat), by whole calendar year, against
+    the national picture. Property type is always held constant because it is the
+    confounder that makes the naive comparison lie. Every figure is a median of at
+    least 15 sales; no per-address data. For a plain summary of a district across all
+    its property types use area_overview; for one street, street_price_per_m2.
 
     Use it for "is a leasehold flat cheaper here", "what is an A-rated house worth over a
-    D", "do bigger homes cost less per m2". For several districts use compare_areas; for
-    one home use price_check. When a district has too few sales of that type the tool
-    fails and names the property types it does have, so ask again with one of those."""
+    D", "do bigger homes cost less per m2", "are top-floor flats dearer in SW19 8". For
+    several districts use compare_areas; for one home use price_check. When an area has
+    too few sales of that type the tool fails and names the property types it does
+    have, so ask again with one of those."""
     data = await _get("/api/price-trends", {"oc": outcode, "pt": property_type, "factor": factor},
                       ctx, soft=(404,))
     if data.get("ok") is False:

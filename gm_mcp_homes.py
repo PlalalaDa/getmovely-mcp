@@ -220,11 +220,20 @@ def register(core):
             else:
                 moved = {"last_sale_gbp": last["price"], "last_sale": last.get("when"), "moved_gbp": None,
                          "reason": f"the district series runs from {series[0]['yr']} to {yr}"}
-        street = ({"scope": local.get("scope_label"), "average_gbp_per_m2": local.get("avg_ppsm"),
-                   "sized_sales": local.get("n_sized"), "since": local.get("from_year")}
-                  if local.get("avg_ppsm") else None)
+        # The street's own figure (GM-252): the median per m2 of this home's type on
+        # its street, in its newest period with 5 or more sales, by the method of the
+        # district figure above (street_price_per_m2 has every period and factor).
+        typ = local.get("typical") or {}
+        now = typ.get("now") or {}
+        street = ({"street": typ.get("street"), "property_type": typ.get("property_type_label"),
+                   "period": now.get("label"), "median_gbp_per_m2": now.get("med"),
+                   "lower_quartile_gbp_per_m2": now.get("q1"), "upper_quartile_gbp_per_m2": now.get("q3"),
+                   "sales": now.get("n")}
+                  if now.get("med") else None)
         out = dict(base, comparable=True, district=district, implied_range_for_this_floor_area=implied,
-                   last_sale_moved_with_district=moved, street_recent_sales=street)
+                   last_sale_moved_with_district=moved, street=street)
+        if not street and typ.get("sentence"):
+            out["street_note"] = typ["sentence"]
         caveats = list(CAVEATS)
         if price:
             ppsm = round(price / floor)
@@ -237,8 +246,8 @@ def register(core):
                    "price_is": ("the price given" if price_gbp else
                                 "the asking price in the advert GetMovely has seen"),
                    "gbp_per_m2": ppsm, "vs_district_median_pct": pct, "position_in_district": where}
-            if street and street["average_gbp_per_m2"]:
-                chk["vs_street_recent_average_pct"] = round(100 * (ppsm / street["average_gbp_per_m2"] - 1), 1)
+            if street:
+                chk["vs_street_median_pct"] = round(100 * (ppsm / street["median_gbp_per_m2"] - 1), 1)
             if moved and moved.get("moved_gbp"):
                 chk["vs_last_sale_moved_with_district_pct"] = round(100 * (price / moved["moved_gbp"] - 1), 1)
             out["price"] = chk
@@ -270,7 +279,8 @@ def register(core):
         """Is a price in line? Works out the price per square metre from the home's EPC
         floor area and sets it against three things: what homes of the same type sold for
         per square metre in the same postcode district in the latest whole year, with the
-        quartiles; recent sales on the home's own street or postcode; and the home's own
+        quartiles; the median for the same type on the home's own street (`street`, from
+        5 sales; street_price_per_m2 has its periods and breakdowns); and the home's own
         last sale moved by the district's change since. Also gives the price range the
         district's quartiles imply for this floor area. Arithmetic on public medians, not a
         valuation, and the answer carries the caveats to pass on. Shares the address
@@ -297,7 +307,7 @@ def register(core):
         sale: the asking price now, every change to it GetMovely has seen on the advert
         (with dates and the total cut), how long it has been on the market, the asking
         price per square metre against what the same type of home sold for in the postcode
-        district, against recent sales on the street, and against the home's own last sale
+        district, against the street's median for that type, and against the home's own last sale
         moved by the district's change since, then the points that follow, in plain
         sentences. Evidence, not a valuation or advice on what to offer. For a home that
         is not on the market use price_check. Shares the address report's limit of 60 an
@@ -351,10 +361,12 @@ def register(core):
                           f"{d.get('property_type')} in {d.get('outcode')} (£{d.get('median_gbp_per_m2'):,}), "
                           f"{chk.get('position_in_district')} of that year's sales." if pct else
                           f"The asking price per square metre is in line with the {d.get('year')} district median.")
-            sp = chk.get("vs_street_recent_average_pct")
+            sp = chk.get("vs_street_median_pct")
+            st = pc.get("street") or {}
             if sp is not None:
-                points.append(f"It is {abs(sp):g}% {'above' if sp > 0 else 'below'} the average price per square "
-                              f"metre of recent sales on {(pc.get('street_recent_sales') or {}).get('scope') or 'the street'}.")
+                points.append(f"It is {abs(sp):g}% {'above' if sp > 0 else 'below'} the median price per square "
+                              f"metre of {(st.get('property_type') or 'homes of its type').lower()} on "
+                              f"{st.get('street') or 'the street'} ({st.get('period')}, {st.get('sales')} sales).")
             mp = chk.get("vs_last_sale_moved_with_district_pct")
             mv = pc.get("last_sale_moved_with_district") or {}
             if mp is not None:
@@ -408,7 +420,7 @@ def register(core):
                    asking_price_history=history,
                    asking_price_changes_seen=len(changes) - 1 if changes else 0,
                    property_type=pc.get("property_type"), floor_area_m2=pc.get("floor_area_m2"),
-                   price_check=({k: pc.get(k) for k in ("price", "district", "street_recent_sales",
+                   price_check=({k: pc.get(k) for k in ("price", "district", "street",
                                                         "last_sale_moved_with_district",
                                                         "implied_range_for_this_floor_area")}
                                 if pc.get("comparable") else None),
@@ -547,8 +559,8 @@ def register(core):
         ctx: Context = None,
     ) -> dict:
         """Two to four homes side by side, one row each: type and floor area, tenure, last
-        sale and its price per square metre, energy rating and modelled running cost, what
-        the street has sold for recently, the district trend, whether it is
+        sale and its price per square metre, energy rating and modelled running cost, the
+        street's median price per square metre for its type, the district trend, whether it is
         owner-occupied, whether it is listed for sale and its response likelihood (High =
         both), the nearest supermarket, primary school, station and park, recorded crime
         and air quality. Each row links its own report and the page
@@ -587,7 +599,10 @@ def register(core):
                 "energy_rating": en.get("rating"), "energy_score": en.get("score"),
                 "energy_potential_rating": (en.get("potential") or {}).get("rating"),
                 "energy_cost_gbp_per_year": (en.get("cost") or {}).get("year"),
-                "street_recent_gbp_per_m2": local.get("avg_ppsm"), "street_scope": local.get("scope_label"),
+                # the street's median for this home's type (GM-252), not an average of mixed sales
+                "street_median_gbp_per_m2": ((local.get("typical") or {}).get("now") or {}).get("med"),
+                "street_median_period": ((local.get("typical") or {}).get("now") or {}).get("label"),
+                "street": (local.get("typical") or {}).get("street") or local.get("scope_label"),
                 "district_trend": verdict(t, "price_trend"),
                 "market": verdict(t, "market_history"),
                 "nearest": {i.get("label"): {"name": i.get("name"), "metres": i.get("dist")}
