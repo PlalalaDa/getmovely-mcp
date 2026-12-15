@@ -108,7 +108,7 @@ PORT = int(os.environ.get("GM_MCP_PORT", "8096"))
 # request gets a 503 instead of the process running out of descriptors (GM-216).
 # Why 200: README.md "Run and operate".
 LIMIT_CONCURRENCY = int(os.environ.get("GM_MCP_LIMIT_CONCURRENCY", "200"))
-VERSION = "0.8.0"
+VERSION = "0.8.1"
 CALL_LOG = os.environ.get("GM_MCP_CALL_LOG", os.path.join(HERE, "mcp_calls.log"))
 # Our own clients (the test suite, the maintainer's own assistant, the perf
 # sampler) mark themselves with an X-GM-Probe header. The value is forwarded to
@@ -1084,10 +1084,14 @@ def _backend_headers(ctx: Context | None) -> dict:
     probe = _probe(ctx)
     if probe:
         # Our own client: Flask's track() drops the audience event, as it does
-        # for every other probe. Forwarded as-is; the website lets any HTTP
-        # caller opt out of being counted the same way, so this adds no new
-        # hole, and the call stays in our own log with probe set.
+        # for every other probe, and the call stays in our own log with probe
+        # set. Forwarded as-is: Flask decides whom to believe (GM-249).
         headers["X-GM-Probe"] = probe
+    if _hdr(ctx, "cf-ray"):
+        # The caller came through Cloudflare. Flask believes a probe from the
+        # internet only from this machine's own address, and sees this hop
+        # with no CF-Ray of its own (GM-249).
+        headers["X-GM-Edge"] = "1"
     cc = _country_value(_hdr(ctx, "cf-ipcountry"))
     if cc:
         # So an assistant's tool calls carry the caller's country like a page

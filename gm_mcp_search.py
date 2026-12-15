@@ -274,9 +274,43 @@ def register(core):
                             "before that date. An advert that has come down is not listed.")
         if data.get("total") is None and tenure:
             notes.append("With a tenure filter the total is not counted; `more` says whether another page exists.")
+        # An empty answer on a street, building, postcode or sector says how
+        # many adverts fit the same filters in its postcode district, with the
+        # call that lists them (GM-151: four of one client's named-street and
+        # postcode searches came back bare on 2026-12-12).
+        wider = None
+        a = data.get("area") or {}
+        districts = a.get("postcode_districts") or []
+        narrow = any(a.get(k) for k in ("street", "building", "postcode", "postcode_sector"))
+        if not rows and page == 1 and narrow and len(districts) == 1 and not changed_since:
+            args = {k: v for k, v in {
+                "area": districts[0], "max_price_gbp": max_price_gbp, "min_price_gbp": min_price_gbp,
+                "min_bedrooms": min_bedrooms, "max_bedrooms": max_bedrooms,
+                "property_type": property_type, "min_floor_area_m2": min_floor_area_m2,
+                "tenure": tenure, "epc_ratings": epc_ratings,
+                "owner_occupied": owner_occupied}.items() if v is not None}
+            try:
+                d2 = await _get("/api/homes/for-sale", {
+                    "area": districts[0], "max_price": max_price_gbp, "min_price": min_price_gbp,
+                    "min_beds": min_bedrooms, "max_beds": max_bedrooms, "type": property_type,
+                    "min_sqm": min_floor_area_m2, "tenure": tenure,
+                    "epc": ",".join(epc_ratings) if epc_ratings else None,
+                    "owner_occupied": "1" if owner_occupied else None,
+                    "sort": "newest", "limit": 1, "offset": 0}, ctx)
+                n2 = d2.get("total")
+                if n2 is None:
+                    n2 = "at least 1" if d2.get("rows") else 0
+                wider = {"area": districts[0], "total": n2,
+                         "tool": "search_homes_for_sale", "arguments": args}
+                notes.insert(0, f"Nothing advertised here fits; in the whole {districts[0]} district "
+                                f"{n2} adverts fit the same filters (`wider` has the call). "
+                                "Say the street or postcode has none before offering the district.")
+            except ToolFailure:
+                wider = None  # a hint, never the reason the answer fails
         return _ok(area=area_bits(data), total=data.get("total"), matched_to_address=data.get("matched_to_address"),
                    page=page, per_page=PER_PAGE, more=bool(data.get("more")), sort=data.get("sort"),
                    rows=rows, notes=notes, about_these_fields=core.ABOUT_HOME_FACTS,
+                   **({"wider": wider} if wider is not None else {}),
                    **({"portal_note": core.PORTAL_NOTE} if named else {}),
                    # the homes here that are NOT advertised, same area, ready to call
                    next_step=core._off_market_step(area, OFF_MARKET_TYPE.get(property_type)),
@@ -390,11 +424,29 @@ def register(core):
                  "description cannot reach them; search_homes_for_sale covers every advert."]
         if data.get("understood"):
             notes.append(f"Lifted out of the description into filters: {data['understood']}.")
+        # An empty tag search says which tags the place does have for the same
+        # filters (GM-151): one answer instead of one call per tag.
+        here = data.get("signals_here")
+        tags_here = None
+        if here is not None and not rows:
+            counts = {k: v for k, v in (here.get("counts") or {}).items() if v}
+            tags_here = {"homes_without_the_tags": here.get("read_without_tags"), "counts": counts}
+            asked = ", ".join(signals or [])
+            if counts:
+                notes.insert(0, f"No advert here that fits the other filters is tagged {asked}. `tags_here` "
+                                "counts the tags that do occur among the read adverts fitting the same "
+                                "filters in this area; ask again with one of those, or without `signals` "
+                                f"({here.get('read_without_tags')} homes).")
+            else:
+                notes.insert(0, f"No advert here that fits the other filters is tagged {asked}, and none of "
+                                f"the {here.get('read_without_tags')} read adverts fitting them carries any "
+                                "tag. Ask again without `signals`, widen the area, or loosen a filter.")
         link = f"{PUBLIC}/search-listings?q={quote((description or '').strip())}" +                (f"&area={quote(area)}" if area else "")
         return _ok(ranked=data.get("total"), matched=data.get("matched"),
                    unread=data.get("unread"), capped=data.get("capped"),
                    ranked_by=data.get("ranked_by"), reviewed=data.get("reviewed"),
                    page=page, per_page=30, rows=rows, notes=notes,
+                   **({"tags_here": tags_here} if tags_here is not None else {}),
                    url=link,
                    sources=["Public property adverts read by GetMovely; tags and ranking are derived "
                             "from each advert's own text.", core.SRC_HMLR, core.SRC_EPC])
