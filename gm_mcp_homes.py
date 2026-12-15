@@ -1,9 +1,11 @@
-"""GetMovely MCP server: the per-home tools added in 0.2.0.
+"""GetMovely MCP server: the per-home tools added in 0.2.0, and later ones.
 
 sale_history, energy_performance, price_check, compare_homes and
-find_address_from_sale_history. Each composes existing public Flask routes
+find_address_from_sale_history (0.2.0), negotiation_brief (0.4.1), buyer_checks
+(0.4.4) and price_estimate (0.9.0). Each composes existing public Flask routes
 (the address report, the address card, the price-trend series, the address
-search); none reads the database or adds a fact the website does not show.
+search, the price estimate); none reads the database or adds a fact the website
+does not show.
 
 Loaded by gm_mcp.py through register(core). This module never imports gm_mcp:
 run as a script that file runs as __main__, and importing it again under its own
@@ -26,6 +28,26 @@ CAVEATS = [
     "Floor area comes from the Energy Performance Certificate: a home extended since its certificate reads small, which makes its price per square metre look high.",
     "A district median moves with the mix of homes sold as well as with prices.",
     "Condition, lease length, floor level, outside space and exact position are not in the data.",
+]
+
+
+# The price estimate (0.9.0, GM-280). The kinds of home and the rungs of the
+# closest evidence in the website's own words: _EST_PLURAL and _EST_WHERE in
+# the website's code, which take theirs from the PDF (estimate/render2.py TIER_WORD),
+# so the box, the report and this answer name a figure's source alike.
+EST_KINDS = {"flat": "flats", "terraced house": "terraced houses",
+             "semi-detached house": "semi-detached houses", "detached house": "detached houses"}
+EST_WHERE = {"building": "its building", "street": "its own street",
+             "sector": "its postcode area", "district": "its district"}
+# Flask's own cap on /api/estimate-report and the PDF, per caller (estimate_report_api).
+EST_PER_HOUR = 20
+EST_CAVEATS = [
+    "An estimate worked out from public sale records, not a valuation: nobody has inspected the home.",
+    "For a mortgage, tax, probate or a court the person needs an RICS Registered Valuer.",
+    "The records do not know the home's condition, outlook or garden, or any work done since its "
+    "energy certificate.",
+    "Floor area comes from the Energy Performance Certificate: a home extended since its certificate "
+    "reads small, which pulls the band down.",
 ]
 
 
@@ -286,15 +308,139 @@ def register(core):
         valuation, and the answer carries the caveats to pass on. Shares the address
         report's limit of 60 an hour per caller.
 
-        Use it for "is this price fair" or "what might this home be worth" on one home with
-        an `akey` (from search_addresses or any row another tool returned). For a home on
-        the market, negotiation_brief adds the asking-price cuts and time on the market.
+        Use it for "is this price fair" about a price the person already has (an asking
+        price, an offer, a figure they were given), on one home with an `akey` (from
+        search_addresses or any row another tool returned). For "what is this home worth"
+        use price_estimate: a band, the closest recorded sales and the band's tested hit
+        rate. For a home on the market, negotiation_brief adds the asking-price cuts and
+        time on the market.
         When the home has no floor area on record, or its district too few sales of its
         type, the answer has `comparable: false` and a `reason` naming the tool to use
         instead, and no figure is given."""
         out, step = await _gather([_price_check_core(akey, price_gbp, ctx), core._next_step_for(akey, ctx)])
         if isinstance(out, Exception):
             raise out
+        if isinstance(step, dict):
+            out["next_step"] = core._finish(step)
+        return out
+
+    # ------------------------------------------------------------ price estimate
+    # The free price estimate the website launched on 2026-12-15 (GM-262; the
+    # method is ../ESTIMATE.md), for assistants (GM-280). Every figure and the
+    # sentences in `words` are /api/estimate-report's, so the box, the PDF and
+    # this answer cannot disagree; this tool only adds words around them.
+    # The address report is read first, as price_check reads it: it gives the
+    # address and the link, and it counts against the 60 an hour per caller
+    # that every per-home tool shares, before a report that may cost a
+    # Chromium render is asked for. Flask counts the estimate's own 20 an hour
+    # on the CF-Connecting-IP _backend_headers forwards, as it counts the
+    # report's, so each assistant's caller has a budget of its own and none
+    # spends this server's for everyone.
+    async def _estimate(akey: str, ctx) -> dict:
+        try:
+            est = await _get("/api/estimate-report", {"akey": akey}, ctx, soft=(503,))
+        except ToolFailure as e:
+            # Flask's 429; this server's own budgets say "GetMovely MCP:" and stand.
+            # `from None`: the REST mirror answers with a failure's __cause__ first.
+            if e.status == 429 and not str(e).startswith("GetMovely MCP:"):
+                raise ToolFailure(f"GetMovely: this caller has reached the limit of {EST_PER_HOUR} price "
+                                  "estimates an hour, as on the website; wait an hour and ask again.",
+                                  status=429, retry_after=3600) from None
+            raise
+        if est.get("ok") is False:          # the 503: the report could not be built
+            core._note("estimate 503")
+            raise ToolFailure("GetMovely could not build the price estimate for this home just now; "
+                              "try again in a minute.", status=503, retry_after=60)
+        return est
+
+    def _estimate_answer(akey: str, rep: dict, est: dict) -> dict:
+        label = _report_label(rep)
+        cls, sqm = est.get("class_name"), est.get("floor_area_m2")
+        words = {k: v for k, v in (est.get("words") or {}).items() if v}
+        base = dict(akey=akey, address=_report_address(rep), postcode=rep.get("postcode"),
+                    property_type=cls, floor_area_m2=sqm)
+        # The estimate page reads address TEXT from ?q= and never an akey (GM-270):
+        # it finds the home by that text, as a visitor's typing would.
+        links = dict(report_ref=est.get("ref"),
+                     report_pdf_url=f"{PUBLIC}{est['pdf']}" if est.get("pdf") else None,
+                     tool_url=(f"{PUBLIC}/tools/house-price-estimate?q={core._q(label)}" if label
+                               else f"{PUBLIC}/tools/house-price-estimate"),
+                     url=_home_url(akey, label), sources=[core.SRC_HMLR, core.SRC_EPC])
+        b, m = est.get("band"), est.get("marker") or {}
+        if est.get("context_only") or not b:
+            tool, then = (("sale_history", "sale_history gives its past prices and street_price_per_m2 "
+                                           "what homes on its street sold for per square metre.")
+                          if not sqm or not cls else
+                          ("street_price_per_m2", "street_price_per_m2 gives what homes of its kind on its "
+                                                  "street sold for per square metre, and recent_sales "
+                                                  "what sold nearby."))
+            why = words.get("no_figure") or "GetMovely has no price band for this home."
+            return _ok(**base, estimate=False, reason=f"{why} {then}",
+                       instead={"tool": tool, "arguments": {"akey": akey}},
+                       words=words, caveats=EST_CAVEATS[:1], **links)
+        kinds = EST_KINDS.get(cls or "", "homes")
+        lo, hi, mid, hit = b["lo"], b["hi"], b["midpoint"], b.get("hit_rate_pct")
+        oc, med, n_band, pct = b.get("district"), b.get("median_ppm") or 0, b.get("sales") or 0, b.get("pct")
+        band = {"low_gbp": lo, "high_gbp": hi, "midpoint_gbp": mid, "either_side_pct": pct,
+                "district": oc, "median_gbp_per_m2": med, "sales": n_band,
+                "basis": (f"The median price per square metre of {kinds} sold in {oc} ({n_band:,} sales) "
+                          f"times {sqm or 0:g} m2 from the home's energy certificate, {pct}% either side."),
+                "tested_hit_rate_pct": hit,
+                "tested_hit_rate": (f"About {hit} in 100 sales of {kinds} landed inside a band drawn this "
+                                    "way when the method was tested on past sales across England and "
+                                    "Wales, so any one home can sit outside it." if hit else None)}
+        summary = (f"A band of £{lo:,} to £{hi:,}, midpoint £{mid:,}: {kinds} in {oc} sold at a median "
+                   f"£{med:,} per square metre and this home has {sqm or 0:g} m2 on its energy certificate.")
+        evidence = None
+        if m.get("figure"):
+            fig, n = m["figure"], m.get("sales") or 0
+            side = "above" if fig > hi else "below" if fig < lo else "inside"
+            evidence = {"figure_gbp": fig, "source": m.get("source"),
+                        "where": EST_WHERE.get(m.get("source"), "its district"), "sales": n,
+                        "against_band": side}
+            summary += (f" The closest evidence, {n:,} {'sale' if n == 1 else 'sales'} in "
+                        f"{evidence['where']}, points to £{fig:,}, {side} the band.")
+        if hit:
+            summary += f" About {hit} in 100 sales of {kinds} landed inside a band drawn this way when tested."
+        summary += " An estimate from public sale records, not a valuation."
+        return _ok(**base, estimate=True, summary=summary, band=band, closest_evidence=evidence,
+                   words=words, caveats=list(EST_CAVEATS), **links)
+
+    @mcp.tool(title="Price estimate for one home", annotations=READ)
+    @logged("price_estimate")
+    async def price_estimate(akey: AKey, ctx: Context = None) -> dict:
+        """A price estimate for one home, from public sale records: a price band, the figure
+        its closest recorded sales point to, and how often a band drawn this way has held.
+        The band (`band`) is the median price per square metre of the same kind of home (a
+        flat, or a terraced, semi-detached or detached house) sold in its postcode district,
+        times the floor area on its Energy Performance Certificate, 20% either side. The
+        closest evidence (`closest_evidence`) comes from the nearest place with enough sales:
+        the same building for a flat, then the street, the postcode sector (the website's
+        "postcode area"), the district; the answer says which, from how many sales, and
+        whether the figure sits inside, above or below the band. `band.tested_hit_rate` says how many sales in 100 of that kind of
+        home landed inside a band drawn this way when the method was tested on past sales
+        across England and Wales. `words` holds the sentences the website prints, to quote as
+        they are; `report_pdf_url` is the free PDF report with the sales behind each figure,
+        and `tool_url` the estimate page on GetMovely. An estimate, not a valuation: the
+        answer carries the caveats to pass on.
+
+        Use it for "what is my house worth", "how much would this home sell for" or "estimate
+        a price for this flat", once search_addresses (or any row another tool returned) has
+        given the home's `akey`. For "is this price fair" about a price the person already
+        has (an asking price, an offer) use price_check; for an offer on a home advertised
+        for sale, negotiation_brief; for what homes on its street sold for per square metre,
+        street_price_per_m2. A home with no floor area on record, no recorded kind of home,
+        or too few recent sales of its kind in its district answers `estimate: false` with a
+        `reason`, `instead` (the tool to use) and no figure. The first estimate of a home
+        takes a few seconds while its report is built; after that it is cached. Each call
+        counts against the address report's limit of 60 an hour per caller, shared with
+        address_report and price_check, and against 20 estimates an hour per caller, as on
+        the website."""
+        rep = await _get("/api/address-report", {"akey": akey}, ctx)
+        est, step = await _gather([_estimate(akey, ctx), core._next_step_for(akey, ctx)])
+        if isinstance(est, Exception):
+            raise est
+        out = _estimate_answer(akey, rep, est)
         if isinstance(step, dict):
             out["next_step"] = core._finish(step)
         return out

@@ -108,7 +108,7 @@ PORT = int(os.environ.get("GM_MCP_PORT", "8096"))
 # request gets a 503 instead of the process running out of descriptors (GM-216).
 # Why 200: README.md "Run and operate".
 LIMIT_CONCURRENCY = int(os.environ.get("GM_MCP_LIMIT_CONCURRENCY", "200"))
-VERSION = "0.8.1"
+VERSION = "0.9.0"
 CALL_LOG = os.environ.get("GM_MCP_CALL_LOG", os.path.join(HERE, "mcp_calls.log"))
 # Our own clients (the test suite, the maintainer's own assistant, the perf
 # sampler) mark themselves with an X-GM-Probe header. The value is forwarded to
@@ -1210,10 +1210,17 @@ Which tool for which question:
   town into addresses and their `akey`; every per-address tool takes an `akey`. If the
   result lists `streets`, the name exists in several places; adding a town or postcode
   narrows it to one.
+- "What is my house worth", "how much would this home sell for", "estimate a price for
+  this flat": price_estimate gives one home's price band (the median price per square
+  metre of its kind of home in its postcode district times its floor area, 20% either
+  side), the figure its closest recorded sales point to, how often such a band held in a
+  test on past sales, and a free PDF report. "Is this price fair" about a price the person
+  already has stays with price_check; an offer on a home for sale with negotiation_brief.
 - One home: address_report is the full picture, including whether it is for sale and
   whether the owner lives there; get_address is the short card with the same two facts;
   sale_history and energy_performance are the short versions of two of its parts;
-  price_check sets a price against the district and the street; negotiation_brief is the
+  price_estimate estimates what it might sell for; price_check sets a given price
+  against the district and the street; negotiation_brief is the
   evidence for an offer on a home that is for sale (asking-price cuts GetMovely has seen,
   time on the market against the district's adverts, asking price against district, street
   and its own last sale); buyer_checks answers "anything I should worry about": flood risk
@@ -1266,7 +1273,7 @@ What the server tells you about a home, and what it means:
   tenure, energy rating and owner-occupied only reach matched adverts, and the answer says so.
 - `contact_owner_url` opens a letter to that home's owner on GetMovely (sending needs an
   account), or the message box when the owner is already on GetMovely.
-- `next_step` (on get_address, address_report, price_check and negotiation_brief) says
+- `next_step` (on get_address, address_report, price_check, price_estimate and negotiation_brief) says
   whether writing to that home's owner fits, and why. No tool sends anything: a letter is
   written and sent by the person on the website.
 - After an area answer (search_homes_for_sale, area_overview), `next_step` names
@@ -1280,8 +1287,9 @@ Rules for using the answers:
   number is republished: the data is Crown copyright.
 - Coverage is England and Wales only. Sold prices appear two weeks to two months after a
   sale. A price per square metre needs an EPC floor area, so some sales are excluded.
-- price_check and every implied price range are arithmetic on public medians, not a
-  valuation: condition, lease length, floor level and plot are not in the data.
+- price_check, price_estimate and every implied price range are arithmetic on public sale
+  records, not a valuation: condition, lease length, floor level and plot are not in the
+  data. For a mortgage, tax, probate or a court the person needs an RICS Registered Valuer.
 - stamp_duty is an estimate from the published rates for a standard purchase, not tax
   advice; the answer carries its caveats and the official calculator link.
 - GetMovely is independent: not an estate agent, and not affiliated with Rightmove,
@@ -1922,8 +1930,8 @@ TOOL_GROUPS = [
     ("Search like a buyer", ["search_homes_for_sale", "find_homes_not_for_sale", "recent_sales",
                              "stamp_duty", "draft_letter"]),
     ("Find a home", ["search_addresses", "find_address_from_sale_history", "get_address"]),
-    ("One home", ["address_report", "sale_history", "price_check", "negotiation_brief", "buyer_checks",
-                  "energy_performance", "compare_homes",
+    ("One home", ["address_report", "sale_history", "price_estimate", "price_check", "negotiation_brief",
+                  "buyer_checks", "energy_performance", "compare_homes",
                   "whats_nearby", "tenure_check", "house_age", "street_price_per_m2"]),
     ("An area", ["area_overview", "compare_areas", "price_trends", "district_statistics"]),
     ("Guides", ["search_guides", "read_guide"]),
@@ -1972,7 +1980,8 @@ def _page(tools: list[dict], prompts: list[dict]) -> str:
         "operatingSystem": "Any", "softwareVersion": VERSION,
         "description": "Free, read-only Model Context Protocol server giving AI assistants a search of homes "
                        "for sale and homes not for sale, sold prices, tenure, energy certificates, price "
-                       "checks, stamp duty, area data and guides for homes in England and Wales.",
+                       "estimates, price checks, stamp duty, area data and guides for homes in England "
+                       "and Wales.",
         "offers": {"@type": "Offer", "price": "0", "priceCurrency": "GBP"},
         "publisher": {"@type": "Organization", "name": "GetMovely", "url": PUBLIC},
     })
@@ -2013,8 +2022,9 @@ code{{overflow-wrap:anywhere}}
 <p>GetMovely runs a free <abbr title="Model Context Protocol">MCP</abbr> server at
 <code>{MCP_URL}</code>. Connect it and your assistant can answer questions about any home in
 England and Wales from the public record: whether it is owner-occupied, whether it is listed
-for sale, what it sold for and when, freehold or leasehold, its energy certificate, whether
-a price is in line with the district and the street, what is nearby, and how postcode
+for sale, what it sold for and when, freehold or leasehold, its energy certificate, a price
+estimate with the sales behind it, whether a price is in line with the district and the
+street, what is nearby, and how postcode
 districts compare. It can search like a buyer: homes for sale that fit a budget and a size,
 homes for sale described in your own words ("a riverside flat with a balcony in London"),
 homes that are not for sale but fit what you want (so you can write to their owners), what
@@ -2057,6 +2067,7 @@ and send. No account, no key.
 <li>"Is 143A Kingston Road SW19 for sale, and does the owner live there?"</li>
 <li>"Which homes on Water Lane, Totton are owner-occupied and for sale right now?"</li>
 <li>"Is &pound;1m a fair price for it?"</li>
+<li>"What is my house worth? Give me an estimate with the evidence behind it."</li>
 <li>"The listing hides the house number but says it last sold for &pound;450,000 in 2019, on Merton Road SW19. Which home is it?"</li>
 <li>"Where could we afford a 100 square metre terraced house: BS7, SW19 or M20?"</li>
 <li>"How long do people stay in their homes in Camden, and how much of it is leasehold?"</li>
@@ -2078,8 +2089,8 @@ and send. No account, no key.
 <h2>Limits</h2>
 <ul>
 <li>England and Wales only. Sold prices arrive two weeks to two months after a sale.</li>
-<li>Fair use: about {MINUTE_BUDGET} requests a minute and {DAILY_BUDGET} a day per connection; address reports are 60 an hour, as on the website. A tool that compares several homes or districts uses one request for each. A client that names itself in its User-Agent is also counted as one client across all of its connections: {CLIENT_MINUTE_BUDGET} requests a minute and {CLIENT_DAILY_BUDGET} a day. For bulk or research access write to <a href="mailto:{CONTACT}">{CONTACT}</a>.</li>
-<li>Price checks and implied price ranges are arithmetic on public sale records, not valuations. Condition, lease length, floor level and plot are not in the data.</li>
+<li>Fair use: about {MINUTE_BUDGET} requests a minute and {DAILY_BUDGET} a day per connection; address reports are 60 an hour and price estimates 20 an hour, as on the website. A tool that compares several homes or districts uses one request for each. A client that names itself in its User-Agent is also counted as one client across all of its connections: {CLIENT_MINUTE_BUDGET} requests a minute and {CLIENT_DAILY_BUDGET} a day. For bulk or research access write to <a href="mailto:{CONTACT}">{CONTACT}</a>.</li>
+<li>Each price estimate, price check and implied price range is arithmetic on public sale records, not a valuation. Condition, lease length, floor level and plot are not in the data; for a mortgage, tax, probate or a court you need an RICS Registered Valuer.</li>
 <li>The stamp duty figure is an estimate from the rates published on GOV.UK and gov.wales for a standard purchase, not tax advice.</li>
 <li>No tool sends anything or needs an account. A drafted letter is handed over as a link; you read it and send it on GetMovely yourself.</li>
 <li>Every answer carries a <code>url</code> to the GetMovely page it came from. Please link it when you quote a figure.</li>
@@ -2092,7 +2103,7 @@ and send. No account, no key.
 <li><strong>"address not found"</strong> or a refused address key: keys come from a search in the same conversation. Ask the assistant to search for the address again.</li>
 <li><strong>"That place covers ... postcode districts":</strong> a city, council or region works as the area, but a few things need a smaller place: a region larger than London, a floor-area filter on sold prices, or sorting homes that are not for sale by anything but the default order. Name a district such as BS7 or SW19; the message lists the ones in that place.</li>
 <li><strong>"No recorded sale"</strong> or no energy rating: the home has not sold since 1995, or has no Energy Performance Certificate. That is a gap in the public record, not a fault.</li>
-<li><strong>"more than {MINUTE_BUDGET} calls in a minute", "daily budget ... reached" or "rate limit ... reached":</strong> the fair-use limits above, counted per connection. Wait a minute (an hour for address reports, a day for the daily budget) and ask again.</li>
+<li><strong>"more than {MINUTE_BUDGET} calls in a minute", "daily budget ... reached" or "rate limit ... reached":</strong> the fair-use limits above, counted per connection. Wait a minute (an hour for address reports and price estimates, a day for the daily budget) and ask again.</li>
 <li><strong>"the client ... has reached the fair-use limit" or "is making more than {CLIENT_MINUTE_BUDGET} requests a minute across all of its connections":</strong> the per-client limit above. It resets at the time the message gives; for more, write to <a href="mailto:{CONTACT}">{CONTACT}</a>.</li>
 <li><strong>"GetMovely is not answering right now":</strong> try again in a minute; <a href="/mcp/health">the status page</a> says whether the server is up.</li>
 <li><strong>The assistant cannot connect at all:</strong> check that the URL is exactly <code>{MCP_URL}</code>, that the transport is HTTP (Streamable HTTP), and that no sign-in or key was entered: there is none.</li>

@@ -7,8 +7,9 @@ UK property data for your AI assistant: every home in England and Wales.
 Ask it to find homes for sale that fit a budget or a description in your own
 words, list the homes on a street
 that are **not** on the market and whose owners live there, show what sold
-nearby, check whether an asking price is in line, work out stamp duty, or
-read the full report on one address. Free, read-only, no account, no API key.
+nearby, estimate what a home might sell for with the sales behind it, check
+whether an asking price is in line, work out stamp duty, or read the full
+report on one address. Free, read-only, no account, no API key.
 
 **Server URL:** `https://getmovely.co.uk/mcp` (Streamable HTTP, no authentication)
 · Registry name `uk.co.getmovely/getmovely` · Website https://getmovely.co.uk
@@ -33,6 +34,7 @@ read the full report on one address. Free, read-only, no account, no API key.
 - "A riverside flat with a balcony in London, under £600k."
 - "Which owner-occupied houses on Elm Road, BS7 haven't sold since 2005?"
 - "What sold in SW19 this year for under £600k?"
+- "What is 12 Example Street worth? Show me the evidence." (any real address; an estimate, not a valuation)
 - "Is £525,000 a fair price for 12 Example Street?" (any real address)
 - "Anything to worry about before I offer on 12 Example Street? Flood, planning, schools, broadband."
 - "Which floor is this flat on, and is it the top floor?" (from its EPC, flats and maisonettes only)
@@ -42,13 +44,13 @@ read the full report on one address. Free, read-only, no account, no API key.
 - "Compare BS7, M20 and SW19 for terraced houses at 90 m²."
 - "This listing hides the house number but shows it sold for £310k in 2012 and £450k in 2019. Which house is it?"
 
-## Tools (28)
+## Tools (29)
 
 | Group | Tools |
 |---|---|
 | Search like a buyer | `search_homes_for_sale`, `describe_homes_for_sale`, `find_homes_not_for_sale`, `recent_sales`, `stamp_duty`, `draft_letter` |
 | Find a home | `search_addresses`, `find_address_from_sale_history`, `get_address` |
-| One home | `address_report`, `buyer_checks`, `negotiation_brief`, `sale_history`, `price_check`, `energy_performance`, `compare_homes`, `whats_nearby`, `tenure_check`, `house_age`, `street_price_per_m2` |
+| One home | `address_report`, `buyer_checks`, `negotiation_brief`, `sale_history`, `price_estimate`, `price_check`, `energy_performance`, `compare_homes`, `whats_nearby`, `tenure_check`, `house_age`, `street_price_per_m2` |
 | An area | `area_overview`, `compare_areas`, `price_trends`, `district_statistics` |
 | Buyers and demand | `buyers_looking`, `buyer_demand` |
 | Guides | `search_guides`, `read_guide` |
