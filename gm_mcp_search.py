@@ -278,11 +278,43 @@ def register(core):
         # many adverts fit the same filters in its postcode district, with the
         # call that lists them (GM-151: four of one client's named-street and
         # postcode searches came back bare on 2026-12-12).
+        # An empty answer with changed_since says how many adverts fit without
+        # the date, with the call (GM-298): on 2026-12-15 a REST caller got 0
+        # for AL1 since a date and could not tell "nothing changed" from "no
+        # homes" until it dropped the filter and got 126.
+        without_date = None
+        if not rows and page == 1 and changed_since:
+            try:
+                d0 = await _get("/api/homes/for-sale", {
+                    "area": area, "max_price": max_price_gbp, "min_price": min_price_gbp,
+                    "min_beds": min_bedrooms, "max_beds": max_bedrooms, "type": property_type,
+                    "min_sqm": min_floor_area_m2, "tenure": tenure,
+                    "epc": ",".join(epc_ratings) if epc_ratings else None,
+                    "owner_occupied": "1" if owner_occupied else None,
+                    "sort": sort, "limit": 1, "offset": 0}, ctx)
+                n0 = d0.get("total")
+                if n0 is None:
+                    n0 = "at least 1" if d0.get("rows") else 0
+                without_date = {"total": n0, "tool": "search_homes_for_sale", "arguments": {
+                    k: v for k, v in {
+                        "area": area, "max_price_gbp": max_price_gbp, "min_price_gbp": min_price_gbp,
+                        "min_bedrooms": min_bedrooms, "max_bedrooms": max_bedrooms,
+                        "property_type": property_type, "min_floor_area_m2": min_floor_area_m2,
+                        "tenure": tenure, "epc_ratings": epc_ratings, "owner_occupied": owner_occupied,
+                        "sort": None if sort == "newest" else sort}.items() if v is not None}}
+                if n0:
+                    notes.insert(0, f"Nothing here is new or re-priced since {changed_since}; {n0} adverts "
+                                    "fit the same filters without the date (`without_date` has the call). "
+                                    "Say nothing has changed since then, not that the area has no homes.")
+            except ToolFailure:
+                without_date = None  # a hint, never the reason the answer fails
         wider = None
         a = data.get("area") or {}
         districts = a.get("postcode_districts") or []
         narrow = any(a.get(k) for k in ("street", "building", "postcode", "postcode_sector"))
-        if not rows and page == 1 and narrow and len(districts) == 1 and not changed_since:
+        # with a date, the district only helps once the place itself has nothing at all
+        dateless_empty = not changed_since or (without_date is not None and without_date["total"] == 0)
+        if not rows and page == 1 and narrow and len(districts) == 1 and dateless_empty:
             args = {k: v for k, v in {
                 "area": districts[0], "max_price_gbp": max_price_gbp, "min_price_gbp": min_price_gbp,
                 "min_bedrooms": min_bedrooms, "max_bedrooms": max_bedrooms,
@@ -311,6 +343,7 @@ def register(core):
                    page=page, per_page=PER_PAGE, more=bool(data.get("more")), sort=data.get("sort"),
                    rows=rows, notes=notes, about_these_fields=core.ABOUT_HOME_FACTS,
                    **({"wider": wider} if wider is not None else {}),
+                   **({"without_date": without_date} if without_date is not None else {}),
                    **({"portal_note": core.PORTAL_NOTE} if named else {}),
                    # the homes here that are NOT advertised, same area, ready to call
                    next_step=core._off_market_step(area, OFF_MARKET_TYPE.get(property_type)),
@@ -747,5 +780,5 @@ def register(core):
         return _ok(**base, ready=True, letter_url=link, problems=[], advice=advice,
                    next_step="Give the person letter_url. It opens the letter to this home with the text "
                              "filled in; they review it, preview it and send it themselves. Sending needs "
-                             "a free GetMovely account and is limited to two letters a week.",
+                             "a free GetMovely account and is limited to five letters a week.",
                    nothing_sent="This call sent nothing and stored nothing.")

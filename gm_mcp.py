@@ -108,7 +108,7 @@ PORT = int(os.environ.get("GM_MCP_PORT", "8096"))
 # request gets a 503 instead of the process running out of descriptors (GM-216).
 # Why 200: README.md "Run and operate".
 LIMIT_CONCURRENCY = int(os.environ.get("GM_MCP_LIMIT_CONCURRENCY", "200"))
-VERSION = "0.9.0"
+VERSION = "0.9.1"
 CALL_LOG = os.environ.get("GM_MCP_CALL_LOG", os.path.join(HERE, "mcp_calls.log"))
 # Our own clients (the test suite, the maintainer's own assistant, the perf
 # sampler) mark themselves with an X-GM-Probe header. The value is forwarded to
@@ -1546,7 +1546,11 @@ async def address_report(akey: AKey, ctx: Context = None) -> dict:
     prices (the street's median per m2 for its type, with the sales and the adverts
     on the street), area price trend, market history (asking price, time on
     the market, the agent and the link to the advert when it is for sale), nearby
-    essentials, recorded crime and air quality. `contact_owner_url` opens a letter to its
+    essentials, recorded crime and air quality. Beside the nine tiles, `area` is a paragraph
+    on what people like about the area (`text`, with `around` naming the census
+    neighbourhood when the paragraph describes it rather than this street alone), written
+    from what the sale descriptions on the street say about the area around its homes;
+    absent where we hold no paragraph. `contact_owner_url` opens a letter to its
     owner. About 15 KB: use get_address, sale_history, energy_performance or price_check
     when one part is enough. Limited to 60 reports per hour per caller, a limit
     sale_history, energy_performance, price_check and compare_homes share."""
