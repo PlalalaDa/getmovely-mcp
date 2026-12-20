@@ -103,12 +103,20 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 BACKEND = os.environ.get("GM_MCP_BACKEND", "http://localhost:8091").rstrip("/")
 PUBLIC = "https://getmovely.co.uk"
 MCP_URL = f"{PUBLIC}/mcp"
+# The GetMovely listing in the universal plugin directory ChatGPT and Codex
+# share, published 2026-12-18 (GM-185). OpenAI's own Discovery guidance says a
+# published plugin is found by "Clicking a direct link to the plugin listing in
+# the directory" or by searching its name, and that proactive suggestions are
+# granted on use, never requested. So this link is the distribution: wherever a
+# page used to tell a ChatGPT user to add a custom MCP server by hand, a route
+# that depends on their plan and workspace, it gives the one-tap route instead.
+CHATGPT_LISTING = "https://chatgpt.com/plugins/plugin_asdk_app_6b060b276ca88191a104b90a527978da"
 PORT = int(os.environ.get("GM_MCP_PORT", "8096"))
 # Connections (or requests in flight) uvicorn serves at once; above it every new
 # request gets a 503 instead of the process running out of descriptors (GM-216).
 # Why 200: README.md "Run and operate".
 LIMIT_CONCURRENCY = int(os.environ.get("GM_MCP_LIMIT_CONCURRENCY", "200"))
-VERSION = "0.9.1"
+VERSION = "0.9.2"
 CALL_LOG = os.environ.get("GM_MCP_CALL_LOG", os.path.join(HERE, "mcp_calls.log"))
 # Our own clients (the test suite, the maintainer's own assistant, the perf
 # sampler) mark themselves with an X-GM-Probe header. The value is forwarded to
@@ -1105,29 +1113,43 @@ def _backend_headers(ctx: Context | None) -> dict:
     return headers
 
 
-async def _get(path: str, params: dict, ctx: Context | None, *, soft: tuple[int, ...] = ()) -> dict:
+async def _get(path: str, params: dict, ctx: Context | None, *, soft: tuple[int, ...] = (),
+               unit: str = "") -> dict:
     """GET a Flask JSON route: forwards the real caller IP, names this process,
     takes one unit of this process's budget per request, and reports into the
     tool's log scope. A status listed in `soft` returns its JSON body instead
-    of raising, for callers that read `ok` and the detail themselves."""
+    of raising, for callers that read `ok` and the detail themselves.
+
+    `unit` names the home or district a request is about. The requests of one
+    tool call that share a unit take one unit of budget between them, so a
+    call costs one per home or district it reads, as /mcp says, not one per
+    backend request: `area_overview` makes five (four price series and the
+    market) and used to cost five. On 2026-12-19 that ended the largest real
+    session we have served (GM-335): a consumer assistant paging a London
+    search spent 835 of its 1,500 on 168 district overviews and was refused
+    "budget" mid-search. Requests without a unit are each charged, as before."""
     scope = _CALL.get()
     ip, now = _caller_ip(ctx), time.time()
-    why = BUDGET.over(ip, now)
-    if why:
-        _note("budget")
-        raise ToolFailure(f"GetMovely MCP: {why}.", status=429,
-                          retry_after=_retry_day(now) if why.startswith("daily") else _retry_minute(now))
-    client = _client_key(_ua(ctx), _probe(ctx))
-    if client:
-        why = CLIENT_BUDGET.over(client, now)
+    units = scope.setdefault("units", set()) if (unit and scope is not None) else None
+    if units is None or unit not in units:
+        why = BUDGET.over(ip, now)
         if why:
-            # A note of its own, so the stats reader counts these apart
-            # from the per-caller refusals.
-            _note("client-budget " + ("day" if "a day" in why else "minute"))
+            _note("budget")
             raise ToolFailure(f"GetMovely MCP: {why}.", status=429,
-                              retry_after=_retry_day(now) if "a day" in why else _retry_minute(now))
-        CLIENT_BUDGET.add(client, now)
-    BUDGET.add(ip, now)
+                              retry_after=_retry_day(now) if why.startswith("daily") else _retry_minute(now))
+        client = _client_key(_ua(ctx), _probe(ctx))
+        if client:
+            why = CLIENT_BUDGET.over(client, now)
+            if why:
+                # A note of its own, so the stats reader counts these apart
+                # from the per-caller refusals.
+                _note("client-budget " + ("day" if "a day" in why else "minute"))
+                raise ToolFailure(f"GetMovely MCP: {why}.", status=429,
+                                  retry_after=_retry_day(now) if "a day" in why else _retry_minute(now))
+            CLIENT_BUDGET.add(client, now)
+        BUDGET.add(ip, now)
+        if units is not None:
+            units.add(unit)     # before any await, so a gathered sibling sees it
     if scope is not None:
         scope["backend"] += 1
     try:
@@ -2039,10 +2061,14 @@ and send. No account, no key.
 <span class="muted">Version {VERSION}, {len(tools)} tools.</span></p>
 
 <h2>Connect</h2>
+<p><strong>ChatGPT:</strong> open <a href="{CHATGPT_LISTING}">the GetMovely listing in the ChatGPT plugin directory</a>
+and add it there. That is the whole thing: one tap, nothing to paste. The listing is the same
+read-only server described here, and ChatGPT and Codex share the directory, so adding it once covers both.
+In ChatGPT you can also find it by searching the directory for GetMovely by name.</p>
 <table>
+<tr><td><strong>ChatGPT, Codex</strong></td><td><a href="{CHATGPT_LISTING}">Open the GetMovely listing</a> and add it. If you would rather do it by hand, or your workspace hides the directory: <code>chatgpt.com/plugins</code>, the plus button, "Add custom MCP server", URL <code>{MCP_URL}</code>. Whether that option appears depends on your plan and workspace settings.</td></tr>
 <tr><td><strong>Claude</strong> (claude.ai, desktop)</td><td>Settings &rsaquo; Connectors &rsaquo; Add custom connector &rsaquo; URL <code>{MCP_URL}</code>. No sign-in step.</td></tr>
 <tr><td><strong>Claude Code</strong></td><td><code>claude mcp add --transport http getmovely {MCP_URL}</code></td></tr>
-<tr><td><strong>ChatGPT</strong></td><td>Open <code>chatgpt.com/plugins</code>, press the plus button, choose "Add custom MCP server" and give the URL above. Whether the option appears depends on your plan and workspace settings.</td></tr>
 <tr><td><strong>Cursor, VS Code, Windsurf</strong></td><td>Add a remote MCP server of type <code>http</code> with the URL above.</td></tr>
 <tr><td><strong>Microsoft Copilot Studio</strong> (agents for Microsoft 365 Copilot and Teams)</td><td>Your agent &rsaquo; Tools &rsaquo; Add a tool &rsaquo; New tool &rsaquo; Model Context Protocol. Server URL <code>{MCP_URL}</code>, authentication <strong>None</strong>, then Create and add the connection to the agent. The orchestrator picks servers by their description, so say what it is for, for example: <em>UK homes: sold prices, for sale, owner-occupied, energy, area prices, stamp duty (England and Wales).</em></td></tr>
 <tr><td><strong>OpenClaw</strong></td><td><code>openclaw mcp add getmovely --url {MCP_URL} --transport streamable-http</code></td></tr>

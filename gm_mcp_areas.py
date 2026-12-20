@@ -272,8 +272,9 @@ def register(core):
             oc = outcode_of(outcode)
         except ToolFailure:
             return await place_overview(outcode, ctx)
-        got = await _gather([_get("/api/price-trends", {"oc": oc, "pt": pt, "factor": "all"}, ctx, soft=(404,))
-                             for pt in TYPES] + [_get("/api/market-now", {"oc": oc}, ctx, soft=(400, 503))])
+        got = await _gather([_get("/api/price-trends", {"oc": oc, "pt": pt, "factor": "all"}, ctx, soft=(404,),
+                                  unit=oc) for pt in TYPES]
+                            + [_get("/api/market-now", {"oc": oc}, ctx, soft=(400, 503), unit=oc)])
         mn = got.pop()
         rows = []
         for pt, tr in zip(TYPES, got):
@@ -349,8 +350,9 @@ def register(core):
         if len(ocs) < 2:
             raise ToolFailure("Give at least two different postcode districts.")
         got = await _gather([_get("/api/price-trends", {"oc": oc, "pt": property_type, "factor": "all"},
-                                  ctx, soft=(404,)) for oc in ocs]
-                            + [_get("/api/market-now", {"oc": oc}, ctx, soft=(400, 503)) for oc in ocs], limit=3)
+                                  ctx, soft=(404,), unit=oc) for oc in ocs]
+                            + [_get("/api/market-now", {"oc": oc}, ctx, soft=(400, 503), unit=oc) for oc in ocs],
+                            limit=3)
         mns = got[len(ocs):]
         got = got[:len(ocs)]
         rows = []

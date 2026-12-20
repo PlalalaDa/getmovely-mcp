@@ -14,13 +14,18 @@ report on one address. Free, read-only, no account, no API key.
 **Server URL:** `https://getmovely.co.uk/mcp` (Streamable HTTP, no authentication)
 · Registry name `uk.co.getmovely/getmovely` · Website https://getmovely.co.uk
 
+**In ChatGPT or Codex:** [open the GetMovely listing in the plugin directory](https://chatgpt.com/plugins/plugin_asdk_app_6b060b276ca88191a104b90a527978da)
+and add it. One tap, nothing to paste; the directory is shared by ChatGPT and Codex,
+so adding it once covers both. You can also find it by searching the directory for
+GetMovely by name.
+
 ## Connect
 
 | Client | How |
 |---|---|
+| ChatGPT, Codex | [Open the GetMovely listing](https://chatgpt.com/plugins/plugin_asdk_app_6b060b276ca88191a104b90a527978da) and add it. By hand instead, or if your workspace hides the directory: `chatgpt.com/plugins`, plus button, "Add custom MCP server", URL `https://getmovely.co.uk/mcp` (whether that option appears depends on your plan and workspace settings) |
 | Claude (claude.ai, desktop) | Settings › Connectors › Add custom connector › URL `https://getmovely.co.uk/mcp` |
 | Claude Code | `claude mcp add --transport http getmovely https://getmovely.co.uk/mcp` (or use this repo's `.mcp.json`) |
-| ChatGPT | Open `chatgpt.com/plugins`, press the plus button, choose "Add custom MCP server" and give the URL above (whether the option appears depends on your plan and workspace settings) |
 | Cursor, Windsurf | Add a remote MCP server of type `http` with the URL above |
 | VS Code | Copy `.vscode/mcp.json` from this repo into your workspace |
 | Microsoft Copilot Studio (agents for Microsoft 365 Copilot, Teams) | Agent, Tools, Add a tool, New tool, Model Context Protocol; server URL `https://getmovely.co.uk/mcp`, authentication None, Create, then add the connection to the agent. Give it a description that says what it is for (the orchestrator chooses by it) |

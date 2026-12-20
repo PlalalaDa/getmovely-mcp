@@ -600,9 +600,9 @@ def register(core):
         building entry is a point, so "at or next to" means check the record; conservation
         areas and article 4 directions are only as complete as each council has published
         them. Shares the address report's limit of 60 an hour."""
-        got = await _gather([_get("/api/home-checks", {"akey": akey}, ctx),
-                             _get("/api/address-report", {"akey": akey}, ctx),
-                             _get("/api/address", {"akey": akey}, ctx, soft=(404,))])
+        got = await _gather([_get("/api/home-checks", {"akey": akey}, ctx, unit=akey),
+                             _get("/api/address-report", {"akey": akey}, ctx, unit=akey),
+                             _get("/api/address", {"akey": akey}, ctx, soft=(404,), unit=akey)])
         chk, rep, card = got
         for g in (chk, rep):
             if isinstance(g, Exception):
@@ -720,8 +720,8 @@ def register(core):
         none is found."""
         if len(set(akeys)) != len(akeys):
             raise ToolFailure("Each address key should appear once.")
-        got = await _gather([_get("/api/address-report", {"akey": a}, ctx) for a in akeys]
-                            + [_get("/api/address", {"akey": a}, ctx, soft=(404,)) for a in akeys])
+        got = await _gather([_get("/api/address-report", {"akey": a}, ctx, unit=a) for a in akeys]
+                            + [_get("/api/address", {"akey": a}, ctx, soft=(404,), unit=a) for a in akeys])
         reports, cards = got[:len(akeys)], got[len(akeys):]
         rows, failed = [], []
         for ak, rep, card in zip(akeys, reports, cards):
