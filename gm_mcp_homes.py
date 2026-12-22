@@ -136,7 +136,7 @@ def register(core):
 
         Use it for "how efficient is this home", "what would it cost to heat" and "what
         should I upgrade", when an `akey` is known (from search_addresses or any row another
-        tool returned). address_report carries the same certificate among its nine parts;
+        tool returned). address_report carries the same certificate among its ten parts;
         house_age gives only the build era. A home with no certificate returns
         `certificate: false` and a `reason` (one not sold or let since 2008 may never have
         had one); that is missing evidence, not a bad rating. Check `certificate_year`:
@@ -252,8 +252,23 @@ def register(core):
                    "lower_quartile_gbp_per_m2": now.get("q1"), "upper_quartile_gbp_per_m2": now.get("q3"),
                    "sales": now.get("n")}
                   if now.get("med") else None)
+        # Comparable sales (GM-353): the report's own comp set rides along, so
+        # "is this price fair" carries the like-for-like sales themselves, not
+        # just the medians. Same selection as /api/comparables and the report's
+        # Comparable sales tile (app/comparables.py); comps are evidence, and
+        # adjusted figures appear only where the method was back-tested.
+        cs = detail(t, "comparables")
+        comp_sales = ({"n": cs.get("n"), "comps": cs.get("comps"),
+                       "median_gbp_per_m2": cs.get("median_gbp_per_m2"),
+                       "window_months": (cs.get("window") or {}).get("months"),
+                       "rings_searched": cs.get("rings_searched"),
+                       "adjusted_basis": cs.get("adjusted_basis"),
+                       "own_last_sale": cs.get("own_last_sale"),
+                       "own_last_sale_note": cs.get("own_sale_note"),
+                       "method": cs.get("note")}
+                      if cs.get("comps") else None)
         out = dict(base, comparable=True, district=district, implied_range_for_this_floor_area=implied,
-                   last_sale_moved_with_district=moved, street=street)
+                   last_sale_moved_with_district=moved, street=street, comparable_sales=comp_sales)
         if not street and typ.get("sentence"):
             out["street_note"] = typ["sentence"]
         caveats = list(CAVEATS)
@@ -304,7 +319,12 @@ def register(core):
         quartiles; the median for the same type on the home's own street (`street`, from
         5 sales; street_price_per_m2 has its periods and breakdowns); and the home's own
         last sale moved by the district's change since. Also gives the price range the
-        district's quartiles imply for this floor area. Arithmetic on public medians, not a
+        district's quartiles imply for this floor area, and the like-for-like sold
+        comparables themselves (`comparable_sales`: same type, freehold or leasehold and size band,
+        found by expanding rings from the home - building, street, 250 m, postcode
+        sector - each with its date, price, size, price per square metre and distance,
+        and, where the method has been back-tested, that sale brought to this home's
+        date and size). Arithmetic on public medians, not a
         valuation, and the answer carries the caveats to pass on. Shares the address
         report's limit of 60 an hour per caller.
 
@@ -454,7 +474,8 @@ def register(core):
         (with dates and the total cut), how long it has been on the market, the asking
         price per square metre against what the same type of home sold for in the postcode
         district, against the street's median for that type, and against the home's own last sale
-        moved by the district's change since, then the points that follow, in plain
+        moved by the district's change since, with the like-for-like sold comparables
+        themselves (`price_check.comparable_sales`), then the points that follow, in plain
         sentences. Evidence, not a valuation or advice on what to offer. For a home that
         is not on the market use price_check. Shares the address report's limit of 60 an
         hour per caller."""
@@ -568,7 +589,8 @@ def register(core):
                    property_type=pc.get("property_type"), floor_area_m2=pc.get("floor_area_m2"),
                    price_check=({k: pc.get(k) for k in ("price", "district", "street",
                                                         "last_sale_moved_with_district",
-                                                        "implied_range_for_this_floor_area")}
+                                                        "implied_range_for_this_floor_area",
+                                                        "comparable_sales")}
                                 if pc.get("comparable") else None),
                    district_market_now=district_market,
                    points=points, caveats=caveats, **({"next_step": step} if step else {}),
@@ -580,7 +602,11 @@ def register(core):
     async def buyer_checks(akey: AKey, ctx: Context = None) -> dict:
         """The things a buyer should look into before offering on one home, in one call:
         flood risk from rivers and the sea and from surface water (Environment Agency
-        bands); planning protections (conservation area, listed building entries at or
+        bands); ground risks (former landfill within 500 m, contaminated land special
+        sites within 1 km, the radon class of the 1 km square, coastal erosion zones
+        within 300 m where the National Coastal Erosion Risk Map covers the coast);
+        transport noise at the home (road, rail and aircraft against the WHO 2018
+        guidelines, Defra's Round 4 maps, England only); planning protections (conservation area, listed building entries at or
         next to it, article 4 direction, green belt, national park, National Landscape,
         World Heritage Site, scheduled monument); the nearest primary and secondary
         schools with their last published Ofsted grade and their latest Department for
@@ -588,8 +614,9 @@ def register(core):
         the council; the neighbourhood's deprivation rank and Census 2021 profile; council
         tax by band and metered energy use; private rents in the council; recorded crime
         and air quality; the weak parts of the building and the upgrades its Energy
-        Performance Certificate lists; and freehold or leasehold, then the questions those
-        facts raise.
+        Performance Certificate lists; the planning applications filed nearby in the last
+        two years as one line with register coverage stated (planning_nearby lists them);
+        and freehold or leasehold, then the questions those facts raise.
 
         Use it for "is there anything I should worry about with this house", "does it
         flood", "is it listed or in a conservation area", "what are the schools like near
@@ -611,12 +638,31 @@ def register(core):
         t = _tiles(rep)
         en, bld = detail(t, "energy"), detail(t, "building")
         flood, schools = chk["flood"], chk["schools"]
+        grd, noi = chk.get("ground") or {}, chk.get("noise") or {}
         tenure = (row or {}).get("tenure")
         flags, ask = [], []
         if flood.get("status") == "flag":
             flags.append(flood["verdict"] + ".")
             ask.append("Ask the seller whether the home has ever flooded or had a flood insurance "
                        "claim, and get a buildings insurance quote before exchange.")
+        if grd.get("status") == "flag":
+            flags.append(grd["verdict"] + ".")
+            if (grd.get("landfill") or {}).get("n"):
+                ask.append("A former landfill is recorded within 500 m: ask the conveyancer to "
+                           "cover it in the environmental search, which is the record that counts.")
+            if (grd.get("contaminated_land") or {}).get("n"):
+                ask.append("A contaminated land special site is recorded within 1 km: ask the "
+                           "conveyancer what the environmental search says about it.")
+            if (grd.get("radon") or {}).get("class_of_6", 0) >= 3:
+                ask.append("The square is in a radon Affected Area: ask the seller whether the "
+                           "home has been tested for radon and what the reading was.")
+            if (grd.get("coastal_erosion") or {}).get("n"):
+                ask.append("Coastal erosion is mapped near this home: ask the conveyancer and an "
+                           "insurer about it before exchange.")
+        if noi.get("status") == "flag":
+            flags.append("Transport noise well over a WHO guideline on the noise maps.")
+            ask.append("The noise maps put this home 10 dB or more over a WHO guideline, about "
+                       "twice as loud: visit at different times of day and ask the seller about it.")
         for k in ("crime", "air"):
             if chk[k]["status"] == "flag":
                 flags.append(chk[k]["verdict"] + ".")
@@ -639,6 +685,14 @@ def register(core):
                        "what planning permissions exist.")
         if st("national_park") == "inside":
             ask.append("Planning decisions here are made by the national park authority, under tighter rules.")
+        # GM-354 Phase B: what has been applied for around the home, as one
+        # line with the register's coverage stated; planning_nearby lists them.
+        papps = chk.get("planning_apps") or {}
+        if papps.get("status") == "flag":
+            flags.append(papps["verdict"])
+            ask.append("A major development (10 or more homes) is awaiting a decision nearby: "
+                       "read the application on the council's register (planning_nearby links "
+                       "it) and comment before the deadline if it matters to you.")
         bb = chk.get("broadband") or {}
         if bb.get("status") == "flag":
             flags.append(bb["verdict"] + ".")
@@ -675,7 +729,14 @@ def register(core):
                    tenure_at_last_sale=tenure, area=chk.get("area"), flags=flags, worth_asking=ask,
                    flood={k: flood.get(k) for k in ("verdict", "rivers_and_sea", "surface_water", "note")
                           if k in flood},
+                   ground=part(grd),
+                   noise={k: noi.get(k) for k in ("verdict", "covered", "readings", "note")
+                          if k in noi},
                    planning=part(plan),
+                   planning_applications=({k: papps.get(k) for k in
+                                           ("line", "n", "within_m", "since", "nearest",
+                                            "awaiting_decision", "major_developments", "covered")}
+                                          if papps.get("line") else None),
                    schools={k: schools.get(k) for k in ("verdict", "primary", "secondary", "england",
                                                         "note", "results_note")
                             if k in schools},

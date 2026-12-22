@@ -116,7 +116,7 @@ PORT = int(os.environ.get("GM_MCP_PORT", "8096"))
 # request gets a 503 instead of the process running out of descriptors (GM-216).
 # Why 200: README.md "Run and operate".
 LIMIT_CONCURRENCY = int(os.environ.get("GM_MCP_LIMIT_CONCURRENCY", "200"))
-VERSION = "0.9.2"
+VERSION = "0.10.0"
 CALL_LOG = os.environ.get("GM_MCP_CALL_LOG", os.path.join(HERE, "mcp_calls.log"))
 # Our own clients (the test suite, the maintainer's own assistant, the perf
 # sampler) mark themselves with an X-GM-Probe header. The value is forwarded to
@@ -1200,7 +1200,7 @@ async def _gather(coros: list, limit: int = 4) -> list:
 INSTRUCTIONS = f"""GetMovely is an independent UK property website (getmovely.co.uk) covering
 every home in England and Wales: sold-price history from HM Land Registry, freehold or
 leasehold, Energy Performance Certificate facts, whether the certificate records the home
-as owner-occupied, whether it has been seen advertised for sale, a nine-part address
+as owner-occupied, whether it has been seen advertised for sale, a ten-part address
 report, price per square metre, what is nearby, research figures by district and
 plain-English guides. It also lets a prospective buyer write to the owner of a specific
 home, on the market or not, on the website; answers about one home carry the link to that
@@ -1246,7 +1246,9 @@ Which tool for which question:
   evidence for an offer on a home that is for sale (asking-price cuts GetMovely has seen,
   time on the market against the district's adverts, asking price against district, street
   and its own last sale); buyer_checks answers "anything I should worry about": flood risk
-  bands, planning protections (conservation area, listed building entries, article 4,
+  bands, ground risks (former landfill, contaminated land, radon, coastal erosion),
+  transport noise against the WHO guidelines (England), planning protections
+  (conservation area, listed building entries, article 4,
   green belt, national park, World Heritage Site), the nearest schools with their last
   published Ofsted grade and latest results, broadband, the neighbourhood's deprivation
   rank, council tax and energy use, private rents, crime, air, weak parts of the building
@@ -1555,20 +1557,21 @@ async def get_address(akey: AKey, ctx: Context = None) -> dict:
                sources=[SRC_HMLR, SRC_EPC, SRC_OS])
 
 
-@mcp.tool(title="Address report (nine tiles)", annotations=READ)
+@mcp.tool(title="Address report (ten tiles)", annotations=READ)
 @logged("address_report")
 async def address_report(akey: AKey, ctx: Context = None) -> dict:
     """Everything GetMovely knows about one home in one call. `home` gives the facts in
     brief: freehold or leasehold, whether it is owner-occupied (from its Energy
     Performance Certificate), whether it is listed for sale, and its response likelihood
-    (High = listed for sale and owner-occupied). `tiles` is the nine-part report the
+    (High = listed for sale and owner-occupied). `tiles` is the ten-part report the
     website shows: sold-price
     history, building type and size (and which floor a flat is on, where its certificate
     says), energy rating with costs and improvements, street
     prices (the street's median per m2 for its type, with the sales and the adverts
-    on the street), area price trend, market history (asking price, time on
+    on the street), comparable sales (the like-for-like comps the Estimate's method
+    would pick for this home), area price trend, market history (asking price, time on
     the market, the agent and the link to the advert when it is for sale), nearby
-    essentials, recorded crime and air quality. Beside the nine tiles, `area` is a paragraph
+    essentials, recorded crime and air quality. Beside the ten tiles, `area` is a paragraph
     on what people like about the area (`text`, with `around` naming the census
     neighbourhood when the paragraph describes it rather than this street alone), written
     from what the sale descriptions on the street say about the area around its homes;
@@ -1588,8 +1591,10 @@ async def address_report(akey: AKey, ctx: Context = None) -> dict:
     # here it would double the size of an answer documented as about 15 KB, and
     # buyer_checks returns the same facts with the questions they raise.
     if data.pop("checks", None):
-        data["more_checks"] = ("buyer_checks adds flood risk, planning protections, school results, "
-                               "broadband, the neighbourhood, council tax and rents for this home.")
+        data["more_checks"] = ("buyer_checks adds flood risk, ground risks (landfill, contaminated "
+                               "land, radon, coastal erosion), transport noise, planning protections, "
+                               "school results, broadband, the neighbourhood, council tax and rents "
+                               "for this home.")
     row = card.get("row") if isinstance(card, dict) else None
     if row:
         state = _state(row)
@@ -1867,6 +1872,37 @@ async def house_age(
     return _ok(**data, sources=[SRC_EPC, SRC_HMLR])
 
 
+@mcp.tool(title="Planning applications near one home", annotations=READ)
+@logged("planning_nearby")
+async def planning_nearby(
+    akey: AKey,
+    radius_m: Annotated[int, Field(ge=100, le=1000,
+        description="Distance from the home in metres; snaps to 100, 250, 500 or 1000. "
+                    "Major developments (10 or more homes) are shown up to 1 km whatever "
+                    "the radius.")] = 250,
+    ctx: Context = None,
+) -> dict:
+    """The planning applications filed around one home in the last two years, from the
+    council planning registers we sync nightly via PlanIt: the count and the window,
+    then the nearest first (newest breaking ties), each with its reference, what was
+    applied for, its status and decision date, its distance and a link to the council's
+    own register entry. A major development (10 or more homes) is flagged and shown up
+    to 1 km whatever radius is chosen; `more` counts applications beyond the listed ones.
+
+    Use it for "is someone building behind this house", "what has my neighbour applied
+    for", "any big developments planned near this home". Takes an `akey` from
+    search_addresses or any row another tool returned; buyer_checks carries the same
+    answer as one line. Coverage is stated, not implied: when we do not hold this
+    council's register, `covered` is false and the verdict says "We do not hold X's
+    planning register yet" rather than an empty list, and a covered answer only reaches
+    back to the date we hold that register from (`since`). The council's page is the
+    record: follow each application's link for plans, documents and comments. Shares the
+    address report's limit of 60 an hour."""
+    data = await _get("/api/planning-nearby", {"akey": akey, "r": radius_m}, ctx, unit=akey)
+    data["url"] = _home_url(akey)
+    return _ok(**data)
+
+
 # ---------------------------------------------------------------- resources
 STUDIES = {
     "leasehold-freehold-statistics": {
@@ -1957,7 +1993,7 @@ TOOL_GROUPS = [
                              "stamp_duty", "draft_letter"]),
     ("Find a home", ["search_addresses", "find_address_from_sale_history", "get_address"]),
     ("One home", ["address_report", "sale_history", "price_estimate", "price_check", "negotiation_brief",
-                  "buyer_checks", "energy_performance", "compare_homes",
+                  "buyer_checks", "planning_nearby", "energy_performance", "compare_homes",
                   "whats_nearby", "tenure_check", "house_age", "street_price_per_m2"]),
     ("An area", ["area_overview", "compare_areas", "price_trends", "district_statistics"]),
     ("Guides", ["search_guides", "read_guide"]),
@@ -2073,7 +2109,7 @@ In ChatGPT you can also find it by searching the directory for GetMovely by name
 <tr><td><strong>Microsoft Copilot Studio</strong> (agents for Microsoft 365 Copilot and Teams)</td><td>Your agent &rsaquo; Tools &rsaquo; Add a tool &rsaquo; New tool &rsaquo; Model Context Protocol. Server URL <code>{MCP_URL}</code>, authentication <strong>None</strong>, then Create and add the connection to the agent. The orchestrator picks servers by their description, so say what it is for, for example: <em>UK homes: sold prices, for sale, owner-occupied, energy, area prices, stamp duty (England and Wales).</em></td></tr>
 <tr><td><strong>OpenClaw</strong></td><td><code>openclaw mcp add getmovely --url {MCP_URL} --transport streamable-http</code></td></tr>
 <tr><td><strong>Any HTTP client (OpenAPI)</strong></td><td>Import <code>{OPENAPI_URL}</code>, no authentication. The same tools as plain HTTP: <code>POST {PUBLIC}/mcp/api/&lt;tool&gt;</code> with the tool's arguments as a JSON body.</td></tr>
-<tr><td><strong>Anything else</strong></td><td>Streamable HTTP at the URL above, no authentication. Registry name <code>uk.co.getmovely/getmovely</code>. Source code: <a href="https://github.com/PlalalaDa/getmovely-mcp">github.com/PlalalaDa/getmovely-mcp</a>. Listing and score: <a href="https://glama.ai/mcp/connectors/uk.co.getmovely/getmovely">Glama</a>.</td></tr>
+<tr><td><strong>Anything else</strong></td><td>Streamable HTTP at the URL above, no authentication. Registry name <code>uk.co.getmovely/getmovely</code>. Source code: <a href="https://github.com/PlalalaDa/getmovely-mcp">github.com/PlalalaDa/getmovely-mcp</a>. Listing and score: <a href="https://glama.ai/mcp/connectors/uk.co.getmovely/getmovely">Glama</a>. <a href="https://mcp-hunter.com">Launching on MCP Hunter</a>.</td></tr>
 </table>
 
 <h2>Owner-occupied, for sale, and response likelihood</h2>
