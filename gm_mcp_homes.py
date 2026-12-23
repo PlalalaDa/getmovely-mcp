@@ -440,7 +440,7 @@ def register(core):
         whether the figure sits inside, above or below the band. `band.tested_hit_rate` says how many sales in 100 of that kind of
         home landed inside a band drawn this way when the method was tested on past sales
         across England and Wales. `words` holds the sentences the website prints, to quote as
-        they are; `report_pdf_url` is the free PDF report with the sales behind each figure,
+        they are; `report_pdf_url` is the PDF report with the sales behind each figure,
         and `tool_url` the estimate page on GetMovely. An estimate, not a valuation: the
         answer carries the caveats to pass on.
 
@@ -637,6 +637,11 @@ def register(core):
         row = card.get("row") if isinstance(card, dict) else None
         t = _tiles(rep)
         en, bld = detail(t, "energy"), detail(t, "building")
+        # The flags/worth-asking derivation below is a DELIBERATE twin of
+        # app/checks.py worth_asking (GM-362), which the printed report's
+        # closing page uses; this server runs on another Python and reads the
+        # blocks over HTTP, so it cannot import that one. Change a rule in
+        # both in the same commit.
         flood, schools = chk["flood"], chk["schools"]
         grd, noi = chk.get("ground") or {}, chk.get("noise") or {}
         tenure = (row or {}).get("tenure")

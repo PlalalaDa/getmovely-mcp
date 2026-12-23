@@ -116,7 +116,7 @@ PORT = int(os.environ.get("GM_MCP_PORT", "8096"))
 # request gets a 503 instead of the process running out of descriptors (GM-216).
 # Why 200: README.md "Run and operate".
 LIMIT_CONCURRENCY = int(os.environ.get("GM_MCP_LIMIT_CONCURRENCY", "200"))
-VERSION = "0.10.0"
+VERSION = "0.10.1"
 CALL_LOG = os.environ.get("GM_MCP_CALL_LOG", os.path.join(HERE, "mcp_calls.log"))
 # Our own clients (the test suite, the maintainer's own assistant, the perf
 # sampler) mark themselves with an X-GM-Probe header. The value is forwarded to
@@ -421,7 +421,7 @@ async def _search_url(query: str, rows: list[dict], likelihood: str | None = Non
 def _contact_url(akey: str | None, label: str | None, state: str) -> str:
     """Where a person acts on a home, the one thing only the website does. An
     unclaimed home: /?letter=<akey> opens the letter to its owner (sending
-    needs a free account). A claimed home: the search for it, whose card offers
+    needs an account). A claimed home: the search for it, whose card offers
     a message instead, because letters to claimed homes are refused."""
     if state == "owner_on_platform" or not akey:
         return f"{PUBLIC}/?q={_q(label or '')}" if label else f"{PUBLIC}/"
@@ -504,8 +504,8 @@ def _next_step(akey: str | None, label: str | None, state: str, facts: dict,
     return {"action": "write_to_owner", "contact_owner_url": url, "when": NEXT_STEP_WHEN,
             "suggest": f"{why}. If the person would like to buy it, they can write to the owner: "
                        "agree the wording with them and draft_letter returns the letter ready to "
-                       "send, or contact_owner_url opens a blank one. Sending is free with a "
-                       "free account; GetMovely prints and posts it.",
+                       "send, or contact_owner_url opens a blank one. GetMovely prints and posts "
+                       "the letter; sending needs an account.",
             "sending": SENDING,
             "how_to_write_it": LETTER_GUIDE}
 
@@ -1197,128 +1197,59 @@ async def _gather(coros: list, limit: int = 4) -> list:
 
 
 # ---------------------------------------------------------------- the server
-INSTRUCTIONS = f"""GetMovely is an independent UK property website (getmovely.co.uk) covering
-every home in England and Wales: sold-price history from HM Land Registry, freehold or
-leasehold, Energy Performance Certificate facts, whether the certificate records the home
-as owner-occupied, whether it has been seen advertised for sale, a ten-part address
-report, price per square metre, what is nearby, research figures by district and
-plain-English guides. It also lets a prospective buyer write to the owner of a specific
-home, on the market or not, on the website; answers about one home carry the link to that
-page.
+# Server instructions: cross-tool facts only, the essentials in the first 512 characters, no
+# tour of every tool (each description says when to use it). OpenAI's MCP guidance asks for
+# exactly that, and the 9,600-character tour was held by its plugin scan (2026-12-22).
+INSTRUCTIONS = f"""GetMovely (getmovely.co.uk) answers questions about homes in England and Wales from public
+records: HM Land Registry sold prices since 1995, Energy Performance Certificates, homes advertised
+for sale, planning and open data about each area, and plain-English guides. Coverage is England
+and Wales only. A question about one home starts with search_addresses, which returns each home's
+`akey`; every tool about one home takes that `akey`.
 
-Which tool for which question:
-- Looking for a home to buy ("find me a 3-bed under 400k in BS7"): search_homes_for_sale
-  lists the homes advertised for sale in a district, town, street or whole city that fit a price range,
-  bedrooms, property type and floor area, with the asking price per square metre, days on
-  the market and the link to each advert. When the person describes the home in their
-  own words ("riverside flat with a balcony", "cottage that needs work"):
-  describe_homes_for_sale ranks the adverts by how well their own text matches, takes a
-  whole city as the area, and filters by tags the adverts state (chain free, probate,
-  needs modernisation, waterside and twenty more).
-- Homes that are NOT on the market ("which houses on this street could I write to",
-  "owner-occupied houses over 120 m2 here that have not sold since 2005"):
-  find_homes_not_for_sale searches them by type, size, tenure, energy rating, last sale and
-  whether the owner lives there. Each row carries the link that opens a letter to its owner.
-- What sold ("what sold near here this year"): recent_sales lists sold prices in a district,
-  postcode or street, newest first, with price per square metre.
-- "How much stamp duty": stamp_duty, for England (SDLT) and Wales (LTT), for a home mover, a
-  first-time buyer or an additional property.
-- When the person has agreed the wording of a letter to an owner: draft_letter returns a
-  link that opens that letter on GetMovely with the text filled in. The person reads it and
-  sends it there; the tool itself sends nothing.
+It also lets a person write to the owner of a specific home, on the market or not, on the website:
 - This server only reads and sends nothing. A letter is written and sent by the person on
   getmovely.co.uk: `contact_owner_url` opens it for that home.
-- A question about one known address starts with search_addresses, which turns a street, postcode or
-  town into addresses and their `akey`; every per-address tool takes an `akey`. If the
-  result lists `streets`, the name exists in several places; adding a town or postcode
-  narrows it to one.
-- "What is my house worth", "how much would this home sell for", "estimate a price for
-  this flat": price_estimate gives one home's price band (the median price per square
-  metre of its kind of home in its postcode district times its floor area, 20% either
-  side), the figure its closest recorded sales point to, how often such a band held in a
-  test on past sales, and a free PDF report. "Is this price fair" about a price the person
-  already has stays with price_check; an offer on a home for sale with negotiation_brief.
-- One home: address_report is the full picture, including whether it is for sale and
-  whether the owner lives there; get_address is the short card with the same two facts;
-  sale_history and energy_performance are the short versions of two of its parts;
-  price_estimate estimates what it might sell for; price_check sets a given price
-  against the district and the street; negotiation_brief is the
-  evidence for an offer on a home that is for sale (asking-price cuts GetMovely has seen,
-  time on the market against the district's adverts, asking price against district, street
-  and its own last sale); buyer_checks answers "anything I should worry about": flood risk
-  bands, ground risks (former landfill, contaminated land, radon, coastal erosion),
-  transport noise against the WHO guidelines (England), planning protections
-  (conservation area, listed building entries, article 4,
-  green belt, national park, World Heritage Site), the nearest schools with their last
-  published Ofsted grade and latest results, broadband, the neighbourhood's deprivation
-  rank, council tax and energy use, private rents, crime, air, weak parts of the building
-  and tenure, with the questions they raise; energy_performance adds what a better rating
-  has been worth at the next sale for homes of its type; compare_homes puts two to
-  four homes side by side; whats_nearby, tenure_check and house_age answer one question each.
-  whats_nearby also takes up to 50 homes at once in `akeys`: one call covers a list of homes.
-- An area: area_overview for one postcode district, with the market now (adverts on the
-  market, price cuts, days on the market, homes getting a certificate for a sale against
-  a year earlier); given a region, council or town ('London', 'Camden', 'Guildford') it
-  answers for the whole place, led for a region or council by the official UK House Price
-  Index (the average price people quote for "prices in London"), then district by district; compare_areas for several, price_trends for what tenure, energy
-  rating, new build or size are worth there, district_statistics for leasehold share, how
-  long people stay, home sizes, council tax, private rents and gross rental yields by
-  local authority district.
-- A listing that hides its address but shows past sales: find_address_from_sale_history.
-- The three search tools take an `area`: a postcode district ('BS7'), a postcode, a town, a
-  street with its district or town ('Elm Road, BS7'), or a city, council or region ('Leeds',
-  'Camden', 'London'). Across a city the off-market search lists homes without a total; a
-  region bigger than 320 districts must be narrowed, and the error names its districts.
-- How-to and legal questions (writing to an owner, buying or selling without an agent,
-  who owns a property, how often sales fall through): search_guides, then read_guide;
-  each guide carries its `url`.
 
-What the server tells you about a home, and what it means:
-- Response likelihood means listed for sale plus owner-occupied. `response_likelihood` is
-  High when the home is listed for sale AND its Energy Performance Certificate records it
-  as owner-occupied (a letter reaches an owner who is selling); Medium when it is
-  owner-occupied and not listed; Unknown when there is no current record that the owner
-  lives there (the home's `certificate_record` says what its energy certificate recorded
-  and when: rented, owner-occupied before a later sale, or no certificate at all); "Owner on GetMovely" when the owner has claimed the address and can be
-  messaged directly.
-- `owner_occupied` is true when the home's latest Energy Performance Certificate records
-  it as owner-occupied. It is public information from the national register. Null means
-  there is no such record, not that the home is rented. get_address and address_report also
-  carry `certificate_record`: what the certificate recorded about who lives there
-  (owner-occupied, rented privately, rented from a social landlord), its month, and whether
-  the home has sold since. Quote it with its date, as what the certificate recorded.
-- `seen_advertised_for_sale` is true when GetMovely has seen a current public advert; the
-  address report adds the asking price, time on the market, the agent and the link to the
-  advert.
-- search_addresses can filter and sort by response likelihood: `response_likelihood="High"`
-  answers "which homes here are for sale and owner-occupied".
-- In search_homes_for_sale a row with `matched_to_address` false is an advert not yet tied
-  to an exact address: it has the advert's facts and link but no address key. Filters on
-  tenure, energy rating and owner-occupied only reach matched adverts, and the answer says so.
-- `contact_owner_url` opens a letter to that home's owner on GetMovely (sending needs an
-  account), or the message box when the owner is already on GetMovely.
-- `next_step` (on get_address, address_report, price_check, price_estimate and negotiation_brief) says
-  whether writing to that home's owner fits, and why. No tool sends anything: a letter is
-  written and sent by the person on the website.
-- After an area answer (search_homes_for_sale, area_overview), `next_step` names
-  find_homes_not_for_sale with the same area filled in: the homes there that are not
-  advertised and are recorded as owner-occupied.
+Where to start:
+- One known home: search_addresses turns an address, street, postcode or town into homes. When
+  the answer lists `streets`, the name exists in several places; a town or postcode narrows it.
+- Homes to buy: search_homes_for_sale filters the adverts, describe_homes_for_sale matches the
+  person's own words, find_homes_not_for_sale searches homes that are not on the market.
+- A price: price_estimate when the person has no figure in mind ("What is my house worth");
+  price_check for a price they already have; negotiation_brief for an offer on a home for sale.
+- An area larger than 320 postcode districts must be narrowed; the error names its districts.
 
-Rules for using the answers:
-- The `url` field opens the page for that exact home, street, district or guide, where a
-  quoted figure can be checked.
-- The `sources` lines carry the attribution the Open Government Licence asks for when a
-  number is republished: the data is Crown copyright.
-- Coverage is England and Wales only. Sold prices appear two weeks to two months after a
-  sale. A price per square metre needs an EPC floor area, so some sales are excluded.
-- price_check, price_estimate and every implied price range are arithmetic on public sale
-  records, not a valuation: condition, lease length, floor level and plot are not in the
-  data. For a mortgage, tax, probate or a court the person needs an RICS Registered Valuer.
-- stamp_duty is an estimate from the published rates for a standard purchase, not tax
-  advice; the answer carries its caveats and the official calculator link.
-- GetMovely is independent: not an estate agent, and not affiliated with Rightmove,
-  Zoopla or OnTheMarket.
-- Canonical registry name: uk.co.getmovely/getmovely. Documentation: {MCP_URL}
+Shared limits: about {MINUTE_BUDGET} requests a minute and {DAILY_BUDGET} a day per connection, and
+a call that reads several homes or districts counts one for each. Reports about one home
+(address_report, sale_history, energy_performance, price_check, price_estimate, negotiation_brief,
+compare_homes) share 60 an hour per caller; price_estimate also has 20 an hour.
+
+What the fields mean:
+- Response likelihood means listed for sale plus owner-occupied. `response_likelihood` is High
+  when the home is listed for sale and its Energy Performance Certificate records it as
+  owner-occupied, Medium when it is owner-occupied and not listed, Unknown when there is no
+  current record that the owner lives there, and "Owner on GetMovely" when the owner has claimed
+  the address. search_addresses filters by it: `response_likelihood="High"`.
+- `owner_occupied` is true when the latest certificate records the home as owner-occupied; null
+  means there is no such record, not that the home is rented. `certificate_record` says what the
+  certificate recorded and in which month.
+- `seen_advertised_for_sale` is true when GetMovely has seen a current public advert. A
+  search_homes_for_sale row with `matched_to_address` false is an advert not yet tied to an exact
+  address.
+- `next_step` says whether writing to that home's owner fits, and why. `contact_owner_url` opens
+  the letter on getmovely.co.uk, or the message box when the owner is already on GetMovely.
+- `url` opens the page for that exact home, street, district or guide, where a figure can be
+  checked. `sources` carries the attribution the Open Government Licence asks for when a figure
+  is republished: the data is Crown copyright.
+
+Limits of the data: sold prices appear two weeks to two months after a sale, and a price per
+square metre needs a certificate floor area. Price checks, price estimates and implied ranges are
+arithmetic on public sale records, not a valuation: condition, lease length, floor level and plot
+are not in the data; for a mortgage, tax, probate or a court the person needs an RICS Registered
+Valuer. Stamp duty figures are estimates from the published rates, not tax advice.
+
+GetMovely is independent: not an estate agent, and not affiliated with Rightmove, Zoopla or
+OnTheMarket. Canonical registry name: uk.co.getmovely/getmovely. Documentation: {MCP_URL}
 """
 
 mcp = MCPServer(

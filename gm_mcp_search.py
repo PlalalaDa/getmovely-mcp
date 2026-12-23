@@ -406,6 +406,26 @@ def register(core):
         description well, not that nothing is for sale; `unread` counts homes that fit the
         filters whose adverts GetMovely has not read in full, which a description cannot
         reach. 30 a page."""
+        if not (description and description.strip()) and not signals and area:
+            # Neither words nor tags, only an area and filters: that is the
+            # structured search, so answer it instead of refusing (GM-359). On
+            # 2026-12-21 a watched consumer client's first call came this way,
+            # was refused, and spent a turn switching tool. The call stays one
+            # call in the log (the inner function is the unwrapped one).
+            try:
+                out = await search_homes_for_sale.__wrapped__(
+                    area=area, max_price_gbp=max_price_gbp, min_price_gbp=min_price_gbp,
+                    min_bedrooms=min_bedrooms, min_floor_area_m2=min_floor_area_m2,
+                    sort={"best": "newest"}.get(sort, sort), page=page, ctx=ctx)
+            except ToolFailure as e:
+                raise ToolFailure(f"{e} (describe_homes_for_sale was given no `description` or "
+                                  "`signals`, so this was run as search_homes_for_sale.)") from None
+            out["answered_by"] = "search_homes_for_sale"
+            out["notes"] = ["No `description` or `signals` was given, so this is search_homes_for_sale's "
+                            "answer for the same area and filters (every advert, 20 a page). For homes "
+                            "described in words or by tags, ask describe_homes_for_sale again with "
+                            "`description` or `signals`."] + list(out.get("notes") or [])
+            return out
         if not (description and description.strip()) and not signals:
             raise ToolFailure("GetMovely: give `description` (the home in the person's words) or "
                               "`signals`, or use search_homes_for_sale for structured filters.")
@@ -728,7 +748,7 @@ def register(core):
         """Hand a letter the person has agreed with you to GetMovely. Returns `letter_url`: a
         link that opens the letter composer for that home on getmovely.co.uk with the text
         already filled in, where the person reads it, can edit it, and sends it themselves
-        (free; sending needs a free account, and GetMovely prints and posts it). Nothing is
+        (sending needs a GetMovely account; GetMovely prints and posts it). Nothing is
         sent and nothing is stored by this call: the text travels inside the link. Checks
         the website's letter rules first (200 words, 1,400 characters) and says what to fix
         if the text breaks them. The text is the person's own; the guide
@@ -780,5 +800,5 @@ def register(core):
         return _ok(**base, ready=True, letter_url=link, problems=[], advice=advice,
                    next_step="Give the person letter_url. It opens the letter to this home with the text "
                              "filled in; they review it, preview it and send it themselves. Sending needs "
-                             "a free GetMovely account and is limited to five letters a week.",
+                             "a GetMovely account and is limited to five letters a week.",
                    nothing_sent="This call sent nothing and stored nothing.")

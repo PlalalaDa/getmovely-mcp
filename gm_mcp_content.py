@@ -151,7 +151,7 @@ def guide_markdown(g: dict, base: str) -> str:
             for s in g["sources"]))
     tool = g.get("tool")
     if tool:
-        parts.append(f"Related free tool: [{tool.get('name')}]({tool.get('url')}), which {tool.get('line')}")
+        parts.append(f"Related tool: [{tool.get('name')}]({tool.get('url')}), which {tool.get('line')}")
     return "\n\n".join(p for p in parts if p)
 
 
@@ -360,5 +360,5 @@ def register(core):
                 "not be contacted. One page, no pressure, no claim about what the home is worth. "
                 "Then tell me the two ways to send it: print and post it myself, or open the "
                 "report's `contact_owner_url`, which opens the letter to this home on GetMovely "
-                "(free; sending needs a free account) and lets the owner reply without sharing "
+                "(sending needs a GetMovely account) and lets the owner reply without sharing "
                 "their details. The letter is sent from that page.")
