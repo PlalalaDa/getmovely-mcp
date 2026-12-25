@@ -1522,10 +1522,10 @@ async def address_report(akey: AKey, ctx: Context = None) -> dict:
     # here it would double the size of an answer documented as about 15 KB, and
     # buyer_checks returns the same facts with the questions they raise.
     if data.pop("checks", None):
-        data["more_checks"] = ("buyer_checks adds flood risk, ground risks (landfill, contaminated "
-                               "land, radon, coastal erosion), transport noise, planning protections, "
-                               "school results, broadband, the neighbourhood, council tax and rents "
-                               "for this home.")
+        data["more_checks"] = ("buyer_checks adds flood risk and transport noise (both England "
+                               "only), ground risks (landfill, contaminated land, radon, coastal "
+                               "erosion), planning protections, school results, broadband, the "
+                               "neighbourhood, council tax and rents for this home.")
     row = card.get("row") if isinstance(card, dict) else None
     if row:
         state = _state(row)

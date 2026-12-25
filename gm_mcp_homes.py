@@ -602,7 +602,7 @@ def register(core):
     async def buyer_checks(akey: AKey, ctx: Context = None) -> dict:
         """The things a buyer should look into before offering on one home, in one call:
         flood risk from rivers and the sea and from surface water (Environment Agency
-        bands); ground risks (former landfill within 500 m, contaminated land special
+        bands, England only); ground risks (former landfill within 500 m, contaminated land special
         sites within 1 km, the radon class of the 1 km square, coastal erosion zones
         within 300 m where the National Coastal Erosion Risk Map covers the coast);
         transport noise at the home (road, rail and aircraft against the WHO 2018
@@ -623,6 +623,9 @@ def register(core):
         it", "what is the broadband like". Takes an `akey` from search_addresses or any row
         another tool returned. `flags` lists only what stood out; an empty list means
         nothing in this open data did, not that the home has been surveyed or searched.
+        The flood maps stop at the English border: a home in Wales that no mapped area
+        reaches is answered "not covered", with Natural Resources Wales's own service to
+        check instead, and `summary` says flood risk was not checked.
         Flood bands and the neighbourhood describe the area, not the building; a listed
         building entry is a point, so "at or next to" means check the record; conservation
         areas and article 4 directions are only as complete as each council has published
@@ -650,6 +653,10 @@ def register(core):
             flags.append(flood["verdict"] + ".")
             ask.append("Ask the seller whether the home has ever flooded or had a flood insurance "
                        "claim, and get a buildings insurance quote before exchange.")
+        elif flood.get("covered") is False and flood.get("ask"):
+            # GM-405: the flood maps do not answer for this home (Wales, or no
+            # known country); the block carries where to check instead
+            ask.append(flood["ask"])
         if grd.get("status") == "flag":
             flags.append(grd["verdict"] + ".")
             if (grd.get("landfill") or {}).get("n"):
@@ -732,7 +739,8 @@ def register(core):
         out = dict(akey=akey, address=_report_address(rep), postcode=rep.get("postcode"),
                    property_type=bld.get("property_type"), floor_area_m2=bld.get("floor_m2"),
                    tenure_at_last_sale=tenure, area=chk.get("area"), flags=flags, worth_asking=ask,
-                   flood={k: flood.get(k) for k in ("verdict", "rivers_and_sea", "surface_water", "note")
+                   flood={k: flood.get(k) for k in ("verdict", "covered", "rivers_and_sea",
+                                                    "surface_water", "note", "check_instead")
                           if k in flood},
                    ground=part(grd),
                    noise={k: noi.get(k) for k in ("verdict", "covered", "readings", "note")
@@ -748,8 +756,12 @@ def register(core):
                    broadband=part(bb), neighbourhood=part(chk.get("neighbourhood")),
                    running_costs=part(chk.get("costs")), private_rents=part(chk.get("rent")),
                    crime=chk["crime"], air=chk["air"], energy=energy,
-                   summary=("Nothing in this open data stood out." if not flags else
-                            "Stood out: " + " ".join(flags)),
+                   # GM-405: a flood check that did not cover the home is said in the
+                   # one line an assistant is likeliest to repeat, flags or none
+                   summary=(("Nothing in this open data stood out." if not flags else
+                             "Stood out: " + " ".join(flags))
+                            + (f" Flood risk was not checked: {flood['why']}."
+                               if flood.get("covered") is False and flood.get("why") else "")),
                    caveats=["Open data about the area and the certificate, not a survey, a search or "
                             "legal advice: a conveyancer's searches and a surveyor's report are the "
                             "checks that count."],

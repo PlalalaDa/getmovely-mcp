@@ -1,0 +1,45 @@
+{
+  "name": "getmovely",
+  "version": "0.10.1",
+  "description": "UK property data for your assistant: homes for sale and off the market, sold prices, EPC, price estimates, stamp duty and buyer's checks for every home in England and Wales. Free, read-only, no account, no key.",
+  "author": {
+    "name": "GetMovely",
+    "url": "https://getmovely.co.uk"
+  },
+  "homepage": "https://getmovely.co.uk/mcp",
+  "repository": "https://github.com/PlalalaDa/getmovely-mcp",
+  "license": "MIT",
+  "keywords": [
+    "property",
+    "real-estate",
+    "house-prices",
+    "land-registry",
+    "epc",
+    "stamp-duty",
+    "home-search",
+    "uk"
+  ],
+  "skills": "./skills/",
+  "mcpServers": "./.mcp.json",
+  "interface": {
+    "displayName": "GetMovely",
+    "shortDescription": "UK property data for your assistant: homes for sale and off the market, sold prices, EPC, price estimates, stamp duty and buyer's checks for every home in England and Wales. Free, read-only, no account, no key.",
+    "longDescription": "UK property data for your assistant: homes for sale and off the market, sold prices, EPC, price estimates, stamp duty and buyer's checks for every home in England and Wales. Free, read-only, no account, no key.\n\nFind homes for sale that fit a budget, or a description in the buyer's own words; list the homes on a street that are not on the market; see what sold nearby; estimate what a home might sell for with the sales behind it; check an asking price; read the flood, planning, school and broadband checks for one address; compare areas; work out stamp duty.\n\nEverything is read from public records (HM Land Registry Price Paid Data, the EPC register and official open data) and GetMovely's own record of homes advertised for sale. Each answer names its sources. Price checks and estimates are arithmetic on public sale records, not a valuation. The server only reads and sends nothing: a letter to a home's owner is written and sent by the person on getmovely.co.uk.",
+    "developerName": "GetMovely",
+    "category": "Productivity",
+    "capabilities": [
+      "Read"
+    ],
+    "websiteURL": "https://getmovely.co.uk/mcp",
+    "privacyPolicyURL": "https://getmovely.co.uk/privacy",
+    "termsOfServiceURL": "https://getmovely.co.uk/terms",
+    "defaultPrompt": [
+      "Find me a 3-bed house under £400k in BS7",
+      "What sold in SW19 this year for under £600k?",
+      "Anything to worry about before I offer on 12 Example Street? Flood, planning, schools, broadband."
+    ],
+    "brandColor": "#E11D48",
+    "composerIcon": "./assets/logo.png",
+    "logo": "./assets/logo.png"
+  }
+}

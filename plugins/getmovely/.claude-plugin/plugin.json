@@ -1,0 +1,22 @@
+{
+  "name": "getmovely",
+  "version": "0.10.1",
+  "description": "UK property data for your assistant: homes for sale and off the market, sold prices, EPC, price estimates, stamp duty and buyer's checks for every home in England and Wales. Free, read-only, no account, no key.",
+  "author": {
+    "name": "GetMovely",
+    "url": "https://getmovely.co.uk"
+  },
+  "homepage": "https://getmovely.co.uk/mcp",
+  "repository": "https://github.com/PlalalaDa/getmovely-mcp",
+  "license": "MIT",
+  "keywords": [
+    "property",
+    "real-estate",
+    "house-prices",
+    "land-registry",
+    "epc",
+    "stamp-duty",
+    "home-search",
+    "uk"
+  ]
+}

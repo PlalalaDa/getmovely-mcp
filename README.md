@@ -24,9 +24,10 @@ GetMovely by name.
 | Client | How |
 |---|---|
 | ChatGPT, Codex | [Open the GetMovely listing](https://chatgpt.com/plugins/plugin_asdk_app_6b060b276ca88191a104b90a527978da) and add it. By hand instead, or if your workspace hides the directory: `chatgpt.com/plugins`, plus button, "Add custom MCP server", URL `https://getmovely.co.uk/mcp` (whether that option appears depends on your plan and workspace settings) |
+| Codex CLI, as a plugin | `codex plugin marketplace add PlalalaDa/getmovely-mcp`, then install GetMovely from that marketplace (server plus the home-search skill) |
 | Claude (claude.ai, desktop) | Settings › Connectors › Add custom connector › URL `https://getmovely.co.uk/mcp` |
-| Claude Code | `claude mcp add --transport http getmovely https://getmovely.co.uk/mcp` (or use this repo's `.mcp.json`) |
-| Cursor, Windsurf | Add a remote MCP server of type `http` with the URL above |
+| Claude Code | As a plugin, with the server and a home-search skill: `/plugin marketplace add PlalalaDa/getmovely-mcp`, then `/plugin install getmovely@getmovely`. Server only: `claude mcp add --transport http getmovely https://getmovely.co.uk/mcp` (or use this repo's `.mcp.json`) |
+| Cursor, Windsurf | Add a remote MCP server of type `http` with the URL above (Cursor can also add this repo as a team marketplace: `plugins/getmovely`) |
 | VS Code | Copy `.vscode/mcp.json` from this repo into your workspace |
 | Microsoft Copilot Studio (agents for Microsoft 365 Copilot, Teams) | Agent, Tools, Add a tool, New tool, Model Context Protocol; server URL `https://getmovely.co.uk/mcp`, authentication None, Create, then add the connection to the agent. Give it a description that says what it is for (the orchestrator chooses by it) |
 | Gemini CLI | `gemini extensions install https://github.com/PlalalaDa/getmovely-mcp` |
@@ -49,13 +50,13 @@ GetMovely by name.
 - "Compare BS7, M20 and SW19 for terraced houses at 90 m²."
 - "This listing hides the house number but shows it sold for £310k in 2012 and £450k in 2019. Which house is it?"
 
-## Tools (29)
+## Tools (30)
 
 | Group | Tools |
 |---|---|
 | Search like a buyer | `search_homes_for_sale`, `describe_homes_for_sale`, `find_homes_not_for_sale`, `recent_sales`, `stamp_duty`, `draft_letter` |
 | Find a home | `search_addresses`, `find_address_from_sale_history`, `get_address` |
-| One home | `address_report`, `buyer_checks`, `negotiation_brief`, `sale_history`, `price_estimate`, `price_check`, `energy_performance`, `compare_homes`, `whats_nearby`, `tenure_check`, `house_age`, `street_price_per_m2` |
+| One home | `address_report`, `buyer_checks`, `negotiation_brief`, `sale_history`, `price_estimate`, `price_check`, `energy_performance`, `compare_homes`, `whats_nearby`, `tenure_check`, `house_age`, `street_price_per_m2`, `planning_nearby` |
 | An area | `area_overview`, `compare_areas`, `price_trends`, `district_statistics` |
 | Buyers and demand | `buyers_looking`, `buyer_demand` |
 | Guides | `search_guides`, `read_guide` |
@@ -112,3 +113,10 @@ reports are 60 an hour, as on the website.
 
 Code: MIT. The data the hosted server returns is under the licences listed at
 https://getmovely.co.uk/privacy. Security reports: see `SECURITY.md`.
+
+## Plugin files in this repository
+
+`.claude-plugin/marketplace.json` (Claude Code), `.agents/plugins/marketplace.json` (Codex) and
+`plugins/getmovely/` (its `.mcp.json`, the manifests for Claude Code, Codex and Cursor, and the
+`uk-home-search` skill that tells an assistant which tool fits which question). There is no code to
+run: the plugin only adds the hosted server's address and the skill.

@@ -1,0 +1,18 @@
+{
+  "$schema": "https://code.claude.com/schemas/marketplace.json",
+  "name": "getmovely",
+  "description": "GetMovely's plugin: UK homes, sold prices and property data from public records, free and without sign-in.",
+  "owner": {
+    "name": "GetMovely",
+    "url": "https://getmovely.co.uk"
+  },
+  "plugins": [
+    {
+      "name": "getmovely",
+      "source": "./plugins/getmovely",
+      "description": "UK property data for your assistant: homes for sale and off the market, sold prices, EPC, price estimates, stamp duty and buyer's checks for every home in England and Wales. Free, read-only, no account, no key.",
+      "version": "0.10.1",
+      "category": "productivity"
+    }
+  ]
+}
