@@ -657,6 +657,10 @@ def register(core):
             # GM-405: the flood maps do not answer for this home (Wales, or no
             # known country); the block carries where to check instead
             ask.append(flood["ask"])
+        if schools.get("covered") is False and schools.get("ask"):
+            # GM-127: the school data does not answer for this home (Wales, or
+            # no known country); the block carries where to look instead
+            ask.append(schools["ask"])
         if grd.get("status") == "flag":
             flags.append(grd["verdict"] + ".")
             if (grd.get("landfill") or {}).get("n"):
@@ -750,8 +754,11 @@ def register(core):
                                            ("line", "n", "within_m", "since", "nearest",
                                             "awaiting_decision", "major_developments", "covered")}
                                           if papps.get("line") else None),
-                   schools={k: schools.get(k) for k in ("verdict", "primary", "secondary", "england",
-                                                        "note", "results_note")
+                   # GM-127: a home the school data does not answer for carries
+                   # covered false and where to look, and no list to read as none
+                   schools={k: schools.get(k) for k in ("verdict", "covered", "primary", "secondary",
+                                                        "england", "note", "results_note",
+                                                        "check_instead", "inspections")
                             if k in schools},
                    broadband=part(bb), neighbourhood=part(chk.get("neighbourhood")),
                    running_costs=part(chk.get("costs")), private_rents=part(chk.get("rent")),
@@ -761,7 +768,10 @@ def register(core):
                    summary=(("Nothing in this open data stood out." if not flags else
                              "Stood out: " + " ".join(flags))
                             + (f" Flood risk was not checked: {flood['why']}."
-                               if flood.get("covered") is False and flood.get("why") else "")),
+                               if flood.get("covered") is False and flood.get("why") else "")
+                            # GM-127: the same for schools, for the same reason
+                            + (f" Schools were not checked: {schools['why']}."
+                               if schools.get("covered") is False and schools.get("why") else "")),
                    caveats=["Open data about the area and the certificate, not a survey, a search or "
                             "legal advice: a conveyancer's searches and a surveyor's report are the "
                             "checks that count."],
@@ -831,6 +841,12 @@ def register(core):
                 "market": verdict(t, "market_history"),
                 "nearest": {i.get("label"): {"name": i.get("name"), "metres": i.get("dist")}
                             for i in detail(t, "nearby").get("items") or []},
+                # GM-127: a home in Wales has no "Primary school" in `nearest`
+                # because the school data is England's, not because none is near
+                **({"nearest_not_covered": {
+                        (detail(t, "nearby").get("not_covered") or {}).get("label") or "Primary school":
+                        (detail(t, "nearby").get("not_covered") or {}).get("note")}}
+                   if detail(t, "nearby").get("not_covered") else {}),
                 "crime": verdict(t, "crime"), "crime_flagged": (t.get("crime") or {}).get("status") == "flag",
                 "air_quality": verdict(t, "air"),
                 "summary": rep.get("summary"),

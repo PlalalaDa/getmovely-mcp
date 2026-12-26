@@ -693,7 +693,39 @@ def _caller_ip(ctx: Context | None) -> str:
     hundred reports cannot use up the 60 an hour Flask allows one caller and
     then fail its own next run."""
     v = _hdr(ctx, "cf-connecting-ip", "x-forwarded-for")
-    return v.split(",")[0].strip() if v else (LOCAL_IP or "local")
+    return _worker_key(v.split(",")[0].strip(), _hdr(ctx, "cf-worker")) if v else (LOCAL_IP or "local")
+
+
+# Cloudflare gives every cross-zone fetch() from a Worker this one address as
+# CF-Connecting-IP, and names the zone that owns the Worker in CF-Worker, a
+# header the edge sets and the Worker cannot (developers.cloudflare.com/
+# fundamentals/reference/http-headers, read 2026-12-26). Keyed on the address
+# alone, every assistant and every directory crawler hosted on Workers was one
+# caller: on 2026-12-25 two consumer assistants and 17 directory crawlers shared
+# one budget and one set of Flask limits (GM-358). The zone splits them; a zone is not free to
+# change the way a user agent is.
+WORKER_EGRESS = "2a06:98c0:3600::103"
+
+
+def _worker_zone(worker: str) -> str:
+    return re.sub(r"[^a-z0-9.-]", "", (worker or "").strip().lower())[:60]
+
+
+def _worker_key(ip: str, worker: str) -> str:
+    zone = _worker_zone(worker) if ip == WORKER_EGRESS else ""
+    return f"{ip}#{zone}" if zone else ip
+
+
+def _headers_ip(headers: dict, fallback: str) -> str:
+    """_caller_ip for a plain lower-cased header dict (the REST and RPC log lines)."""
+    ip = (headers.get("cf-connecting-ip") or headers.get("x-forwarded-for") or "").split(",")[0].strip()
+    return _worker_key(ip, headers.get("cf-worker", "")) if ip else fallback
+
+
+def _worker_field(ip: str, worker: str) -> dict:
+    """`cfw` on a log line from the Worker address: the zone, or '-' when
+    Cloudflare sent none, so a day of lines says whether the split works."""
+    return {"cfw": _worker_zone(worker) or "-"} if ip.split("#")[0] == WORKER_EGRESS else {}
 
 
 def _ua(ctx: Context | None) -> str:
@@ -948,8 +980,9 @@ def _log_call(tool: str, ctx: Context | None, ok: bool, ms: int, note: str = "",
     several). `args` is what the call asked for, by the rules above _call_args;
     `n` and `total` are what it got; `id` is the code the website stores as
     `call` on the statistics rows this call caused, so the two join exactly."""
+    ip = _caller_ip(ctx)
     rec = {"ts": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "tool": tool, "ok": ok, "ms": ms,
-           "caller": _ip_hash(_caller_ip(ctx)), "ua": _ua(ctx),
+           "caller": _ip_hash(ip), "ua": _ua(ctx), **_worker_field(ip, _hdr(ctx, "cf-worker")),
            "proto": getattr(ctx, "protocol_version", None) if ctx is not None else None,
            "probe": _probe(ctx) or None, "country": _country_value(_hdr(ctx, "cf-ipcountry")) or None,
            "backend": backend}
@@ -1524,8 +1557,9 @@ async def address_report(akey: AKey, ctx: Context = None) -> dict:
     if data.pop("checks", None):
         data["more_checks"] = ("buyer_checks adds flood risk and transport noise (both England "
                                "only), ground risks (landfill, contaminated land, radon, coastal "
-                               "erosion), planning protections, school results, broadband, the "
-                               "neighbourhood, council tax and rents for this home.")
+                               "erosion), planning protections, the nearest schools and their "
+                               "results (England only), broadband, the neighbourhood, council "
+                               "tax and rents for this home.")
     row = card.get("row") if isinstance(card, dict) else None
     if row:
         state = _state(row)
@@ -2302,10 +2336,9 @@ def _rest_error(status: int, message: str, tool: str, retry_after: int | None = 
 
 def _rest_rpc_line(headers: dict, tool: str) -> None:
     """The `ev: rpc` line RpcLog writes for an MCP tools/call, for a REST one."""
-    ip = (headers.get("cf-connecting-ip") or headers.get("x-forwarded-for") or "").split(",")[0].strip() \
-        or (LOCAL_IP or "local")
+    ip = _headers_ip(headers, LOCAL_IP or "local")
     _write_log({"ts": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "ev": "rpc", "caller": _ip_hash(ip),
-                "ua": headers.get("user-agent", "")[:160],
+                "ua": headers.get("user-agent", "")[:160], **_worker_field(ip, headers.get("cf-worker", "")),
                 "probe": _probe_value(headers.get("x-gm-probe", "")) or None,
                 "country": _country_value(headers.get("cf-ipcountry", "")) or None,
                 "method": "tools/call", "proto": REST_PROTO, "tool": tool[:40]})
@@ -2488,9 +2521,9 @@ class RpcLog:
         except ValueError:
             data = None
         msgs = data if isinstance(data, list) else [data]
-        ip = (headers.get("cf-connecting-ip") or headers.get("x-forwarded-for") or "").split(",")[0].strip() or "local"
+        ip = _headers_ip(headers, "local")
         base = {"ts": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "ev": "rpc", "caller": _ip_hash(ip),
-                "ua": headers.get("user-agent", "")[:160], "probe": _probe_value(headers.get("x-gm-probe", "")) or None,
+                "ua": headers.get("user-agent", "")[:160], **_worker_field(ip, headers.get("cf-worker", "")), "probe": _probe_value(headers.get("x-gm-probe", "")) or None,
                 "country": _country_value(headers.get("cf-ipcountry", "")) or None}
         for m in msgs:
             if not isinstance(m, dict) or "method" not in m:
